@@ -388,7 +388,7 @@ Task merges happen in the coordinator's own repository; GitHub sees one PR per w
 6. **Post-merge CI.** An infrastructure failure, timeout or cancellation is retried once and the user is notified; it never triggers a revert. On a real build or test failure, the factory tries a clean `git revert -m 1 <sha>`: if it applies, it opens and merges the revert PR and moves the work item to `needs-human`; if the revert conflicts, it pages `needs-human` immediately without forcing anything.
 7. Cleanup: delete the remote feature branch, local task branches, transcripts and the PII mapping; post a usage summary on the issue; update the origin Jira ticket.
 
-**Credentials:** a GitHub App scoped to installed repos, with tokens that expire after an hour and can be revoked in one place, instead of a personal access token. Its permissions are contents, pull requests and issues (read and write), checks and metadata (read). It deliberately lacks `workflows: write`, so GitHub itself refuses any push that changes `.github/workflows/**`: such a work item stops at `needs-human` with the branch kept local, and the owner pushes it.
+**Credentials:** a GitHub App scoped to installed repos, with tokens that expire after an hour and can be revoked in one place, instead of a personal access token. Its permissions are contents, pull requests and issues (read and write), actions (read and write, so post-merge infrastructure failures can be retried), checks and metadata (read). It deliberately lacks `workflows: write`, so GitHub itself refuses any push that changes `.github/workflows/**`: such a work item stops at `needs-human` with the branch kept local, and the owner pushes it.
 
 ## Control plane
 
@@ -518,7 +518,7 @@ The browser talks only to `factory serve` through its JSON API and server-sent e
 | Escalations | Human pages by reason, open `needs-human` items | Ledger |
 | Health | Container self-test, CLI versions, queue depth, keep-awake | Ledger + live probes |
 
-**Security.** `/metrics`, the API and the UI bind to loopback; remote access goes through Tailscale. The v1 UI is read-only: approvals stay as GitHub comments and reviews, where the approver's identity is verified, or go through the local operator commands (`factory inbox`, `factory reply`, `factory approve`, …), which only someone at the host can run. The UI shows redacted text only.
+**Security.** `/metrics`, the API and the UI bind to loopback; remote access goes through Tailscale. The v1 UI and HTTP API are strictly read-only: approvals stay as GitHub comments and reviews, where the approver's identity is verified, or go through the local operator commands (`factory inbox`, `factory reply`, `factory approve`, …), which write directly through owner-only local IPC / SQLite permissions and never expose mutation endpoints on the HTTP port. The UI shows redacted text only.
 
 ## Security model
 
@@ -788,14 +788,15 @@ always_large:
 ```
 
 ```toml
-# config.toml (profiles and UI), e.g. for the factory's own repo
-[[profiles]]
-language = "rust"
-paths    = ["crates/**", "Cargo.toml", "Cargo.lock"]
-
+# config.toml (profiles and UI), e.g. for the factory's own repo.
+# Profiles run in listed order so built UI assets exist before Rust embeds them.
 [[profiles]]
 language = "typescript-vue"
 paths    = ["ui/**"]
+
+[[profiles]]
+language = "rust"
+paths    = ["crates/**", "Cargo.toml", "Cargo.lock"]
 
 [ui]
 preview_cmd  = "pnpm preview --mock"   # must boot with --network none
@@ -933,4 +934,4 @@ Every station is specified; what remains are a few edge decisions, items for a s
 - [ ] Sensitive-detector rules as ast-grep YAML, enforced by `factory serve`.
 - [ ] Pinned container images: a multi-toolchain base (Rust, Node + pnpm) with one CLI layer per provider, Trivy, Playwright, egress proxy; all agent images on `UID:GID 10001:10001`.
 - [ ] Egress allowlists per provider and the container network self-test.
-- [ ] Measure cold vs. `sccache`-warmed Rust build times in Docker on Windows to set the Trivial limit floor, and confirm `sccache` can read a read-only local cache.
+- [x] Confirm `sccache` can read a read-only local cache (verified live in Docker: `sccache v0.20.1` achieves 100% Rust cache hits and clean misses on a `:ro` mount with `SCCACHE_LOCAL_RW_MODE=READ_ONLY` on a `--read-only` rootfs; `0.10.0` fails reads with `EROFS` and must not be used). Measure cold vs. `sccache`-warmed build times on larger repos to tune the Trivial limit floor.
