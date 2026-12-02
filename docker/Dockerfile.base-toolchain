@@ -1,0 +1,31 @@
+# Multi-toolchain base image for factory agent and verify containers.
+# Pin base digest in production builds (`docker inspect --format='{{index .RepoDigests 0}}'`).
+FROM rust:1-slim-bookworm
+
+ARG NODE_MAJOR=22
+ARG SCCACHE_VERSION=0.20.1
+ARG FACTORY_UID=10001
+ARG FACTORY_GID=10001
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates curl git gnupg pkg-config libssl-dev \
+    && curl -fsSL https://deb.nodesource.com/setup_${NODE_MAJOR}.x | bash - \
+    && apt-get install -y --no-install-recommends nodejs \
+    && corepack enable && corepack prepare pnpm@10.10.0 --activate \
+    && arch="$(uname -m)" \
+    && curl -fsSL "https://github.com/mozilla/sccache/releases/download/v${SCCACHE_VERSION}/sccache-v${SCCACHE_VERSION}-${arch}-unknown-linux-musl.tar.gz" \
+       | tar -xz --strip-components=1 -C /usr/local/bin "sccache-v${SCCACHE_VERSION}-${arch}-unknown-linux-musl/sccache" \
+    && chmod +x /usr/local/bin/sccache \
+    && rm -rf /var/lib/apt/lists/*
+
+# Fixed UID:GID across every image sharing factory-auth-* volumes (SPEC.md L587)
+RUN groupadd -g ${FACTORY_GID} factory \
+    && useradd -m -u ${FACTORY_UID} -g ${FACTORY_GID} -s /bin/bash factory \
+    && mkdir -p /workspace /vendor /sccache /home/factory/.claude /home/factory/.codex /home/factory/.gemini \
+    && chown -R ${FACTORY_UID}:${FACTORY_GID} /workspace /vendor /sccache /home/factory
+
+ENV CARGO_INCREMENTAL=0 \
+    HOME=/home/factory
+
+USER ${FACTORY_UID}:${FACTORY_GID}
+WORKDIR /workspace

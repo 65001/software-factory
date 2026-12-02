@@ -1,0 +1,31 @@
+# Host-only config example (save to ~/.config/software-factory/factory.toml; NEVER commit secrets)
+[owners]
+github = [12345678]
+jira   = []
+
+[budget]
+max_runs_per_day = 50
+# quiet_hours = "23:00-07:00"
+
+[pii]
+mirror_to = []
+
+[egress.providers]
+anthropic = ["api.anthropic.com"]
+openai    = ["api.openai.com"]
+google    = ["generativelanguage.googleapis.com"]
+
+[egress.registries]
+hosts = [
+    "index.crates.io",
+    "static.crates.io",
+    "crates.io",
+    "registry.npmjs.org",
+    "api.deps.dev",
+]
+
+[server]
+bind = "127.0.0.1:7420"
+database_path = "factory-ledger.sqlite"
+bare_repos_dir = "factory-repos"
+poll_interval_secs = 30

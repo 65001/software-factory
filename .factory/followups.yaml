@@ -1,0 +1,12 @@
+rust:
+  files: 10
+  est_changed_lines: 400
+  packages: 1
+typescript:
+  files: 10
+  est_changed_lines: 400
+  packages: 1
+always_large:
+  - sensitive_path
+  - new_dependency
+  - schema_or_public_api_change

@@ -1,0 +1,7 @@
+target/
+**/target/
+.git/
+factory-ledger.sqlite*
+factory-ledger.lock
+factory-repos/
+factory.toml

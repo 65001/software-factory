@@ -1,0 +1,56 @@
+[rigor]
+default = "standard"
+
+[sensitive]
+paths = [
+    "crates/factory-sandbox/**",
+    "crates/factory-policy/**",
+    "docker/**",
+    "rules/**",
+]
+
+[vibe]
+auto_merge = false
+
+[retry]
+base = "from_failed_attempt"
+max_task_failures = 2
+cooldown = "15m"
+
+[verify]
+max_steers = 3
+max_builder_invocations_per_attempt = 5
+diff_coverage.standard = 0.80
+diff_coverage.strict   = 0.90
+base_failure_reruns = 5
+max_base_fix_tasks_per_test_per_day = 1
+
+[planning]
+max_invalid_outputs = 2
+
+[review]
+max_request_changes_rounds = 2
+max_invalid_reviews = 2
+max_follow_ups = 3
+max_followup_depth = 1
+
+[deps]
+max_dep_rounds_per_task = 3
+
+[fix]
+conflict_fix    = { attempts = 1, max_steers = 2, review_rounds = 1 }
+integration_fix = { attempts = 1, max_steers = 2, review_rounds = 1 }
+
+[merge]
+max_default_resyncs = 2
+
+[limits]
+trivial = "10m"
+normal  = "45m"
+adaptive = true
+
+[budget]
+max_runs_per_work_item = 40
+
+[routing]
+policy = "most_capacity"

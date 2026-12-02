@@ -1,0 +1,56 @@
+# High-precision deterministic ast-grep rules matching SPEC.md L515-L530.
+# Run via `ast-grep scan` inside Verify Tier 0 or loaded alongside factory-policy.
+rules:
+  - id: rust-unsafe-block
+    language: rust
+    severity: warning
+    message: "New unsafe block or unsafe fn requires owner approval"
+    rule:
+      any:
+        - kind: unsafe_block
+        - pattern: unsafe fn $NAME($$$) $$$
+
+  - id: rust-extern-c
+    language: rust
+    severity: warning
+    message: "FFI extern C declaration requires owner approval"
+    rule:
+      kind: extern_modifier
+
+  - id: rust-process-command
+    language: rust
+    severity: warning
+    message: "Spawning external processes requires owner approval"
+    rule:
+      any:
+        - pattern: std::process::Command::new($$$)
+        - pattern: tokio::process::Command::new($$$)
+        - pattern: Command::new($$$)
+
+  - id: ts-dynamic-eval
+    language: typescript
+    severity: warning
+    message: "Dynamic code execution (eval / new Function) requires owner approval"
+    rule:
+      any:
+        - pattern: eval($$$)
+        - pattern: new Function($$$)
+
+  - id: ts-child-process
+    language: typescript
+    severity: warning
+    message: "Spawning child processes requires owner approval"
+    rule:
+      any:
+        - pattern: execSync($$$)
+        - pattern: spawn($$$)
+
+  - id: ts-dom-html-sink
+    language: typescript
+    severity: warning
+    message: "Raw HTML DOM sink requires owner approval"
+    rule:
+      any:
+        - pattern: $EL.innerHTML = $VAL
+        - pattern: $EL.outerHTML = $VAL
+        - pattern: $EL.insertAdjacentHTML($$$)

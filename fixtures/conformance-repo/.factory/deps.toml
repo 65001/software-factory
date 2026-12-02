@@ -1,0 +1,5 @@
+[policy]
+min_release_age = "72h"
+
+[rust]
+serde = "^1.0"

@@ -1,0 +1,7 @@
+# Fixture repo for `factory conformance`
+[workspace]
+
+[package]
+name = "conformance-fixture"
+version = "0.1.0"
+edition = "2024"

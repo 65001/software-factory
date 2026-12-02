@@ -1,0 +1,17 @@
+# Minimal egress-proxy sidecar image running `factory egress-proxy` on UID:GID 10001:10001
+FROM rust:1-slim-bookworm AS builder
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY crates ./crates
+RUN cargo build --release --locked --bin factory
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -g 10001 factory \
+    && useradd -m -u 10001 -g 10001 factory
+COPY --from=builder /src/target/release/factory /usr/local/bin/factory
+USER 10001:10001
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/factory"]
+CMD ["egress-proxy", "--bind", "0.0.0.0:8080"]

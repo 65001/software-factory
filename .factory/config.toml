@@ -1,0 +1,5 @@
+# Dogfooding config for software-factory itself.
+# Profiles run in listed order (UI will be added in Milestone 2).
+[[profiles]]
+language = "rust"
+paths    = ["crates/**", "Cargo.toml", "Cargo.lock"]
