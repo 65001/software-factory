@@ -1,6 +1,6 @@
 use chrono::NaiveTime;
 use factory_core::{
-    BaseFailure, BaseFailureKind, ReviewVerdict, RetryBase, Rigor, Stage, VerificationReport,
+    BaseFailure, BaseFailureKind, RetryBase, ReviewVerdict, Rigor, Stage, VerificationReport,
     VerifyOutcome,
 };
 use factory_policy::{HostConfig, PolicyConfig};
@@ -105,14 +105,13 @@ pub fn check_circuit_breakers(
 
 /// Handles malformed `BuildReport` when commits are otherwise valid:
 /// 1 free schema-repair retry, 2nd malformed report counts as an attempt failure.
-pub fn on_malformed_build_report(
-    state: &mut AttemptState,
-    policy: &PolicyConfig,
-) -> Transition {
+pub fn on_malformed_build_report(state: &mut AttemptState, policy: &PolicyConfig) -> Transition {
     state.malformed_reports += 1;
     if state.malformed_reports == 1 {
         Transition::ContinueBuild {
-            steer_reason: Some("BuildReport JSON was missing or malformed; return valid JSON".into()),
+            steer_reason: Some(
+                "BuildReport JSON was missing or malformed; return valid JSON".into(),
+            ),
             schema_repair_only: true,
         }
     } else {

@@ -59,12 +59,7 @@ pub trait Check: Send + Sync {
 
 pub trait RoutingPolicy: Send + Sync {
     /// Pure: same inputs, same decision. Inputs are logged so any decision can be replayed.
-    fn route(
-        &self,
-        req: &RouteRequest,
-        usage: &UsageSnapshot,
-        caps: &[RunnerCaps],
-    ) -> RouteResult;
+    fn route(&self, req: &RouteRequest, usage: &UsageSnapshot, caps: &[RunnerCaps]) -> RouteResult;
 }
 
 /// RAII guard that releases the OS keep-awake hold on Drop.
@@ -162,5 +157,6 @@ pub struct SecretFinding {
 }
 
 pub trait SecretScanner: Send + Sync {
-    fn scan_text(&self, file: &Path, content: &str, location: SecretLocation) -> Vec<SecretFinding>;
+    fn scan_text(&self, file: &Path, content: &str, location: SecretLocation)
+    -> Vec<SecretFinding>;
 }

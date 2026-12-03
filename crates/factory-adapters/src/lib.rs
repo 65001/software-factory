@@ -39,7 +39,10 @@ mod tests {
 
         ledger.enqueue(w1).await.unwrap();
         ledger.enqueue(w2).await.unwrap();
-        ledger.set_stage(&WorkId::new("wk-review"), Stage::InReview).await.unwrap();
+        ledger
+            .set_stage(&WorkId::new("wk-review"), Stage::InReview)
+            .await
+            .unwrap();
 
         // Drain-first priority must claim `in-review` ahead of `queued`.
         let lease = ledger
@@ -71,7 +74,11 @@ mod tests {
             .await
             .unwrap();
         assert!(ledger.list_inbox().await.unwrap().is_empty());
-        let rec = ledger.get_work_item(&WorkId::new("wk-spec")).await.unwrap().unwrap();
+        let rec = ledger
+            .get_work_item(&WorkId::new("wk-spec"))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(rec.extra_run_budget, 40);
     }
 
@@ -79,11 +86,18 @@ mod tests {
     async fn inv_0031_usage_meter_downgrades_stale_reports_to_estimated() {
         let ledger = SqliteLedger::connect_in_memory().await.unwrap();
         ledger
-            .record_reported(Provider::Anthropic, 0.75, Some(Utc::now() + ChronoDuration::hours(3)))
+            .record_reported(
+                Provider::Anthropic,
+                0.75,
+                Some(Utc::now() + ChronoDuration::hours(3)),
+            )
             .await
             .unwrap();
 
-        let fresh = ledger.reading_for(Provider::Anthropic, Utc::now()).await.unwrap();
+        let fresh = ledger
+            .reading_for(Provider::Anthropic, Utc::now())
+            .await
+            .unwrap();
         assert!(matches!(fresh.source, QuotaSource::Reported { .. }));
         assert!((fresh.remaining_fraction - 0.75).abs() < 0.01);
 
@@ -135,14 +149,21 @@ not json at all
             .expect("report parsed");
         assert_eq!(report.goal, "g");
 
-        let limited = parse_copilot_jsonl(r#"{"type":"error","message":"Rate limit exceeded (429)"}"#);
+        let limited =
+            parse_copilot_jsonl(r#"{"type":"error","message":"Rate limit exceeded (429)"}"#);
         assert!(limited.rate_limited);
     }
 
     #[test]
     fn inv_0053_copilot_argv_and_model_family() {
         use factory_traits::Runner;
-        let runner = CopilotRunner::new("factory/copilot:v0.1", "claude-sonnet-x", vec![], None, None);
+        let runner = CopilotRunner::new(
+            "factory/copilot:v0.1",
+            "claude-sonnet-x",
+            vec![],
+            None,
+            None,
+        );
         let argv = runner.argv("do it".into(), Some("cp-1"));
         assert_eq!(&argv[..3], &["copilot", "-p", "do it"]);
         for flag in [
@@ -154,7 +175,10 @@ not json at all
         ] {
             assert!(argv.iter().any(|a| a == flag), "missing {flag}");
         }
-        assert!(!argv.iter().any(|a| a == "--allow-all" || a == "--yolo" || a.starts_with("--allow-all-paths") || a.starts_with("--allow-all-urls")));
+        assert!(!argv.iter().any(|a| a == "--allow-all"
+            || a == "--yolo"
+            || a.starts_with("--allow-all-paths")
+            || a.starts_with("--allow-all-urls")));
         assert_eq!(runner.caps().provider, Provider::GitHub);
         assert_eq!(runner.caps().model_family.as_deref(), Some("claude"));
 

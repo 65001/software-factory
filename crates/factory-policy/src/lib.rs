@@ -19,7 +19,9 @@ mod tests {
     use super::*;
     use chrono::{Duration as ChronoDuration, Utc};
     use factory_core::*;
-    use factory_traits::{DiffFile, Redactor, RoutingPolicy, SecretLocation, SecretScanner, SensitiveDetector};
+    use factory_traits::{
+        DiffFile, Redactor, RoutingPolicy, SecretLocation, SecretScanner, SensitiveDetector,
+    };
     use semver::Version;
     use std::path::PathBuf;
 
@@ -39,11 +41,25 @@ mod tests {
     fn inv_0011_intake_classifier_fails_closed_on_pii() {
         let redactor = DeterministicRedactor::new();
         assert_eq!(
-            classify_intake_data_class(&redactor, "Fix login", "Contact bob@corp.io", &[], false, None),
+            classify_intake_data_class(
+                &redactor,
+                "Fix login",
+                "Contact bob@corp.io",
+                &[],
+                false,
+                None
+            ),
             DataClass::PiiData
         );
         assert_eq!(
-            classify_intake_data_class(&redactor, "Refactor CLI", "Add --json flag", &[], false, None),
+            classify_intake_data_class(
+                &redactor,
+                "Refactor CLI",
+                "Add --json flag",
+                &[],
+                false,
+                None
+            ),
             DataClass::Public
         );
     }
@@ -60,10 +76,7 @@ mod tests {
             DiffFile {
                 path: PathBuf::from("src/lib.rs"),
                 added_lines: vec![(10, "let _ = tokio::process::Command::new(\"ls\");".into())],
-                removed_lines: vec![
-                    (5, "#[test]".into()),
-                    (6, "fn old_test() {}".into()),
-                ],
+                removed_lines: vec![(5, "#[test]".into()), (6, "fn old_test() {}".into())],
             },
         ];
 

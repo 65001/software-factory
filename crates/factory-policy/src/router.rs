@@ -20,31 +20,42 @@ pub struct CapacityRouter {
 
 impl CapacityRouter {
     pub fn from_configs(host: &HostConfig, policy: &PolicyConfig) -> Self {
-        let local_trivial_builder = host
-            .local
-            .trivial
-            .as_ref()
-            .map(|t| (RunnerId::new(format!("local:{}:{}", t.builder.endpoint, t.builder.model)), t.min_context));
-        let local_trivial_reviewer = host
-            .local
-            .trivial
-            .as_ref()
-            .map(|t| (RunnerId::new(format!("local:{}:{}", t.reviewer.endpoint, t.reviewer.model)), t.min_context));
-        let local_pii_planner = host
-            .local
-            .pii
-            .as_ref()
-            .map(|p| (RunnerId::new(format!("local:{}:{}", p.planner.endpoint, p.planner.model)), p.min_context));
-        let local_pii_builder = host
-            .local
-            .pii
-            .as_ref()
-            .map(|p| (RunnerId::new(format!("local:{}:{}", p.builder.endpoint, p.builder.model)), p.min_context));
-        let local_pii_reviewer = host
-            .local
-            .pii
-            .as_ref()
-            .map(|p| (RunnerId::new(format!("local:{}:{}", p.reviewer.endpoint, p.reviewer.model)), p.min_context));
+        let local_trivial_builder = host.local.trivial.as_ref().map(|t| {
+            (
+                RunnerId::new(format!("local:{}:{}", t.builder.endpoint, t.builder.model)),
+                t.min_context,
+            )
+        });
+        let local_trivial_reviewer = host.local.trivial.as_ref().map(|t| {
+            (
+                RunnerId::new(format!(
+                    "local:{}:{}",
+                    t.reviewer.endpoint, t.reviewer.model
+                )),
+                t.min_context,
+            )
+        });
+        let local_pii_planner = host.local.pii.as_ref().map(|p| {
+            (
+                RunnerId::new(format!("local:{}:{}", p.planner.endpoint, p.planner.model)),
+                p.min_context,
+            )
+        });
+        let local_pii_builder = host.local.pii.as_ref().map(|p| {
+            (
+                RunnerId::new(format!("local:{}:{}", p.builder.endpoint, p.builder.model)),
+                p.min_context,
+            )
+        });
+        let local_pii_reviewer = host.local.pii.as_ref().map(|p| {
+            (
+                RunnerId::new(format!(
+                    "local:{}:{}",
+                    p.reviewer.endpoint, p.reviewer.model
+                )),
+                p.min_context,
+            )
+        });
 
         Self {
             routing_mode: policy.routing.policy,
@@ -57,7 +68,12 @@ impl CapacityRouter {
         }
     }
 
-    fn compute_limit(&self, runner: &RunnerId, req: &RouteRequest, usage: &UsageSnapshot) -> Duration {
+    fn compute_limit(
+        &self,
+        runner: &RunnerId,
+        req: &RouteRequest,
+        usage: &UsageSnapshot,
+    ) -> Duration {
         let default_limit = match req.complexity {
             Complexity::Trivial => {
                 parse_duration_str(&self.limits.trivial).unwrap_or(Duration::from_secs(10 * 60))
@@ -74,7 +90,9 @@ impl CapacityRouter {
             parse_duration_str(&self.limits.ceiling).unwrap_or(Duration::from_secs(90 * 60));
 
         if let Some(&(p90_secs, samples)) =
-            usage.p90_seconds.get(&(runner.clone(), req.task_class, req.complexity))
+            usage
+                .p90_seconds
+                .get(&(runner.clone(), req.task_class, req.complexity))
         {
             if samples >= 10 {
                 let adapted = Duration::from_secs(((p90_secs as f64) * 1.5).round() as u64);
@@ -111,11 +129,7 @@ impl CapacityRouter {
         let until = reading
             .resets_at
             .unwrap_or_else(|| usage.now + ChronoDuration::minutes(15));
-        if until > usage.now {
-            Some(until)
-        } else {
-            None
-        }
+        if until > usage.now { Some(until) } else { None }
     }
 
     fn pick_local_pinned(
@@ -176,12 +190,7 @@ impl CapacityRouter {
 }
 
 impl RoutingPolicy for CapacityRouter {
-    fn route(
-        &self,
-        req: &RouteRequest,
-        usage: &UsageSnapshot,
-        caps: &[RunnerCaps],
-    ) -> RouteResult {
+    fn route(&self, req: &RouteRequest, usage: &UsageSnapshot, caps: &[RunnerCaps]) -> RouteResult {
         // Hard rule 1: PiiData ALWAYS stays on [local.pii] models in every role.
         if req.data_class == DataClass::PiiData {
             let target = match req.role {
@@ -238,7 +247,10 @@ impl RoutingPolicy for CapacityRouter {
 
         if eligible.is_empty() {
             return RouteResult::Block(Question {
-                prompt: format!("no configured frontier runner supports profile {:?}", req.profile),
+                prompt: format!(
+                    "no configured frontier runner supports profile {:?}",
+                    req.profile
+                ),
                 blocking: true,
             });
         }
@@ -282,11 +294,7 @@ impl RoutingPolicy for CapacityRouter {
                 let strictly_independent: Vec<&RunnerCaps> = eligible
                     .iter()
                     .copied()
-                    .filter(|cand| {
-                        excluded_caps
-                            .iter()
-                            .all(|ex| cand.is_independent_from(ex))
-                    })
+                    .filter(|cand| excluded_caps.iter().all(|ex| cand.is_independent_from(ex)))
                     .collect();
 
                 if !strictly_independent.is_empty() {
@@ -346,7 +354,8 @@ impl RoutingPolicy for CapacityRouter {
         available.sort_by(|a, b| {
             let sa = self.capacity_score(a.provider, usage);
             let sb = self.capacity_score(b.provider, usage);
-            sb.total_cmp(&sa).then_with(|| a.runner_id.cmp(&b.runner_id))
+            sb.total_cmp(&sa)
+                .then_with(|| a.runner_id.cmp(&b.runner_id))
         });
 
         let chosen = available[0];

@@ -143,15 +143,13 @@ impl SqliteLedger {
         let now = Utc::now().to_rfc3339();
         let stage_str = stage.as_label();
         let prio = stage.scheduling_priority() as i64;
-        sqlx::query(
-            "UPDATE work_items SET stage = ?, priority = ?, updated_at = ? WHERE id = ?",
-        )
-        .bind(stage_str)
-        .bind(prio)
-        .bind(&now)
-        .bind(work_id.as_str())
-        .execute(&self.pool)
-        .await?;
+        sqlx::query("UPDATE work_items SET stage = ?, priority = ?, updated_at = ? WHERE id = ?")
+            .bind(stage_str)
+            .bind(prio)
+            .bind(&now)
+            .bind(work_id.as_str())
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
@@ -286,7 +284,11 @@ impl SqliteLedger {
     }
 
     /// Applies a local operator command directly to SQLite (owner-only local channel).
-    pub async fn apply_operator_action(&self, action: &OperatorAction, base_budget: u32) -> Result<()> {
+    pub async fn apply_operator_action(
+        &self,
+        action: &OperatorAction,
+        base_budget: u32,
+    ) -> Result<()> {
         let now = Utc::now().to_rfc3339();
         let res_json = serde_json::to_string(action)?;
         match action {
@@ -324,7 +326,9 @@ impl SqliteLedger {
                 } else {
                     DepDecision::OwnerApproved
                 };
-                let dec_str = serde_json::to_string(&decision)?.trim_matches('"').to_owned();
+                let dec_str = serde_json::to_string(&decision)?
+                    .trim_matches('"')
+                    .to_owned();
                 sqlx::query(
                     "UPDATE dep_requests SET decision = ?, allowlist_requested = ?, ignore_age = ?, updated_at = ?
                      WHERE request_id = ?",
@@ -404,11 +408,12 @@ impl SqliteLedger {
 
     pub async fn mark_idempotency_key(&self, key: &str) -> Result<bool> {
         let now = Utc::now().to_rfc3339();
-        let res = sqlx::query("INSERT OR IGNORE INTO idempotency_keys (key, created_at) VALUES (?, ?)")
-            .bind(key)
-            .bind(&now)
-            .execute(&self.pool)
-            .await?;
+        let res =
+            sqlx::query("INSERT OR IGNORE INTO idempotency_keys (key, created_at) VALUES (?, ?)")
+                .bind(key)
+                .bind(&now)
+                .execute(&self.pool)
+                .await?;
         Ok(res.rows_affected() > 0)
     }
 
@@ -494,7 +499,11 @@ impl WorkQueue for SqliteLedger {
         .bind(&item.target_repo.owner)
         .bind(&item.target_repo.name)
         .bind(&item.target_repo.default_branch)
-        .bind(if item.target_repo.is_private { 1i64 } else { 0i64 })
+        .bind(if item.target_repo.is_private {
+            1i64
+        } else {
+            0i64
+        })
         .bind(&item.goal)
         .bind(&item.body)
         .bind(data_class_str)
@@ -745,8 +754,7 @@ impl UsageMeter for SqliteLedger {
             }
         }
 
-        let still_cooling = cooling_flag != 0
-            && resets_at.map(|r| r > now).unwrap_or(true);
+        let still_cooling = cooling_flag != 0 && resets_at.map(|r| r > now).unwrap_or(true);
 
         Ok(QuotaReading {
             provider,

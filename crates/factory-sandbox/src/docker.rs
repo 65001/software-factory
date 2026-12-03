@@ -96,7 +96,12 @@ impl BollardSandbox {
         };
         let cfg = Config {
             image: Some(helper_image.to_owned()),
-            cmd: Some(vec!["chown".into(), "-R".into(), "10001:10001".into(), "/vol".into()]),
+            cmd: Some(vec![
+                "chown".into(),
+                "-R".into(),
+                "10001:10001".into(),
+                "/vol".into(),
+            ]),
             user: Some("0:0".into()),
             labels: Some(self.labels(ContainerLifecycle::Ephemeral)),
             host_config: Some(host_config),
@@ -330,11 +335,7 @@ impl Sandbox for BollardSandbox {
         let run_tag = &Uuid::new_v4().simple().to_string()[..10];
         let mut internal_net_name: Option<String> = None;
         let mut proxy_container_id: Option<String> = None;
-        let mut env: Vec<String> = policy
-            .env
-            .iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect();
+        let mut env: Vec<String> = policy.env.iter().map(|(k, v)| format!("{k}={v}")).collect();
 
         let (network_mode, networking_config) = match &policy.network {
             NetPolicy::None => (Some("none".to_owned()), None),
@@ -380,7 +381,11 @@ impl Sandbox for BollardSandbox {
             memory: Some(policy.limits.memory_bytes as i64),
             nano_cpus: Some(policy.limits.nano_cpus),
             pids_limit: Some(policy.limits.pids_limit),
-            mounts: if mounts.is_empty() { None } else { Some(mounts) },
+            mounts: if mounts.is_empty() {
+                None
+            } else {
+                Some(mounts)
+            },
             tmpfs: if tmpfs.is_empty() { None } else { Some(tmpfs) },
             network_mode,
             ..Default::default()
@@ -536,7 +541,10 @@ impl Sandbox for BollardSandbox {
         }
 
         // 2. Internal network creation & cleanup
-        let probe_net = format!("factory-selftest-{}", &Uuid::new_v4().simple().to_string()[..8]);
+        let probe_net = format!(
+            "factory-selftest-{}",
+            &Uuid::new_v4().simple().to_string()[..8]
+        );
         match self.create_internal_network(&probe_net).await {
             Ok(_) => {
                 let _ = self.docker.remove_network(&probe_net).await;
@@ -562,7 +570,8 @@ impl Sandbox for BollardSandbox {
         checks.push(SelfTestCheck {
             name: "egress_ip_filter_policy".into(),
             passed: private_blocked,
-            details: "Verified loopback, RFC1918, Tailscale CGNAT, and IPv4-mapped IPv6 blocking".into(),
+            details: "Verified loopback, RFC1918, Tailscale CGNAT, and IPv4-mapped IPv6 blocking"
+                .into(),
         });
 
         let all_passed = checks.iter().all(|c| c.passed);
@@ -577,7 +586,10 @@ impl Sandbox for BollardSandbox {
             "label".to_owned(),
             vec![
                 format!("{LABEL_MANAGED}=true"),
-                format!("{LABEL_LIFECYCLE}={}", ContainerLifecycle::Ephemeral.as_str()),
+                format!(
+                    "{LABEL_LIFECYCLE}={}",
+                    ContainerLifecycle::Ephemeral.as_str()
+                ),
             ],
         );
 

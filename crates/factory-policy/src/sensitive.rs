@@ -26,8 +26,14 @@ impl DeterministicSensitiveDetector {
 
         let builtin_path_specs: &[(&str, &[&str])] = &[
             ("factory_config", &[".factory/**"]),
-            ("pipeline_workflow", &[".github/workflows/**", "**/Dockerfile*", "Dockerfile*"]),
-            ("database_migration", &["migrations/**", "**/migrations/**", "**/*.sql"]),
+            (
+                "pipeline_workflow",
+                &[".github/workflows/**", "**/Dockerfile*", "Dockerfile*"],
+            ),
+            (
+                "database_migration",
+                &["migrations/**", "**/migrations/**", "**/*.sql"],
+            ),
             ("deps_allowlist", &[".factory/deps.toml", "deps.toml"]),
             (
                 "rust_build_and_toolchain",
@@ -55,33 +61,55 @@ impl DeterministicSensitiveDetector {
 
         let rust_code_rules = vec![
             ("rust_unsafe", Regex::new(r"\bunsafe\b").unwrap()),
-            ("rust_no_mangle", Regex::new(r"#\[\s*no_mangle\s*\]").unwrap()),
+            (
+                "rust_no_mangle",
+                Regex::new(r"#\[\s*no_mangle\s*\]").unwrap(),
+            ),
             ("rust_extern_c", Regex::new(r#"extern\s+"C""#).unwrap()),
             ("rust_proc_macro", Regex::new(r"#\[\s*proc_macro").unwrap()),
         ];
 
         let cargo_toml_rules = vec![
-            ("rust_proc_macro_crate", Regex::new(r"proc-macro\s*=\s*true").unwrap()),
-            ("cargo_git_dependency", Regex::new(r#"\bgit\s*=\s*["']"#).unwrap()),
+            (
+                "rust_proc_macro_crate",
+                Regex::new(r"proc-macro\s*=\s*true").unwrap(),
+            ),
+            (
+                "cargo_git_dependency",
+                Regex::new(r#"\bgit\s*=\s*["']"#).unwrap(),
+            ),
             (
                 "cargo_out_of_repo_path",
                 Regex::new(r#"\bpath\s*=\s*["']\.\./"#).unwrap(),
             ),
         ];
 
-        let npm_package_rules = vec![
-            (
-                "npm_lifecycle_script",
-                Regex::new(r#""(?:preinstall|postinstall|prepare)"\s*:"#).unwrap(),
-            ),
-        ];
+        let npm_package_rules = vec![(
+            "npm_lifecycle_script",
+            Regex::new(r#""(?:preinstall|postinstall|prepare)"\s*:"#).unwrap(),
+        )];
 
         let exec_rules = vec![
-            ("exec_std_command", Regex::new(r"\bstd::process::Command\b").unwrap()),
-            ("exec_tokio_command", Regex::new(r"\btokio::process::Command\b").unwrap()),
-            ("exec_command_new", Regex::new(r"\bCommand::new\s*\(").unwrap()),
-            ("exec_child_process", Regex::new(r"\bchild_process\b|\bexecSync\s*\(").unwrap()),
-            ("exec_js_eval", Regex::new(r"\beval\s*\(|\bnew\s+Function\s*\(").unwrap()),
+            (
+                "exec_std_command",
+                Regex::new(r"\bstd::process::Command\b").unwrap(),
+            ),
+            (
+                "exec_tokio_command",
+                Regex::new(r"\btokio::process::Command\b").unwrap(),
+            ),
+            (
+                "exec_command_new",
+                Regex::new(r"\bCommand::new\s*\(").unwrap(),
+            ),
+            (
+                "exec_child_process",
+                Regex::new(r"\bchild_process\b|\bexecSync\s*\(").unwrap(),
+            ),
+            (
+                "exec_js_eval",
+                Regex::new(r"\beval\s*\(|\bnew\s+Function\s*\(").unwrap(),
+            ),
             (
                 "exec_dom_html_sink",
                 Regex::new(r"\bv-html\b|\.innerHTML\b|\.outerHTML\b|\.insertAdjacentHTML\b")
@@ -150,13 +178,11 @@ impl SensitiveDetector for DeterministicSensitiveDetector {
                         rule: "lockfile_change".into(),
                         file: file.path.clone(),
                         line: None,
-                        snippet: Some(
-                            if attestation.map(|a| a.any_ignore_age).unwrap_or(false) {
-                                "approved with --ignore-age".into()
-                            } else {
-                                "unattested or non-allowlisted lockfile diff".into()
-                            },
-                        ),
+                        snippet: Some(if attestation.map(|a| a.any_ignore_age).unwrap_or(false) {
+                            "approved with --ignore-age".into()
+                        } else {
+                            "unattested or non-allowlisted lockfile diff".into()
+                        }),
                     });
                 }
             }

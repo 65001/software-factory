@@ -65,7 +65,11 @@ async fn get_metrics(State(state): State<ApiState>) -> String {
 async fn get_health(State(state): State<ApiState>) -> Json<HealthView> {
     let runs_24h = state.ledger.runs_last_24h().await.unwrap_or(0);
     Json(HealthView {
-        status: if state.selftest.all_passed { "ok" } else { "degraded" },
+        status: if state.selftest.all_passed {
+            "ok"
+        } else {
+            "degraded"
+        },
         sandbox_selftest_ok: state.selftest.all_passed,
         runs_last_24h: runs_24h,
         max_runs_per_day: state.max_runs_per_day,
@@ -173,7 +177,12 @@ mod tests {
         // 1. GET /api/v1/health -> 200 OK
         let resp1 = app
             .clone()
-            .oneshot(Request::builder().uri("/api/v1/health").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(resp1.status(), StatusCode::OK);
@@ -184,13 +193,21 @@ mod tests {
         // 2. GET /metrics -> 200 OK with Prometheus exposition
         let resp2 = app
             .clone()
-            .oneshot(Request::builder().uri("/metrics").body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .uri("/metrics")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
             .await
             .unwrap();
         assert_eq!(resp2.status(), StatusCode::OK);
         let body2 = to_bytes(resp2.into_body(), 64 * 1024).await.unwrap();
         let body2_str = String::from_utf8_lossy(&body2);
-        assert!(body2_str.contains("factory_keepawake_held"), "metrics: {body2_str}");
+        assert!(
+            body2_str.contains("factory_keepawake_held"),
+            "metrics: {body2_str}"
+        );
 
         // 3. POST /api/v1/items -> 405 Method Not Allowed (strictly read-only!)
         let resp3 = app

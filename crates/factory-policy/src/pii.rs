@@ -57,7 +57,11 @@ impl DeterministicRedactor {
     }
 
     fn is_valid_ssn(area: &str, group: &str, serial: &str) -> bool {
-        area != "000" && area != "666" && !area.starts_with('9') && group != "00" && serial != "0000"
+        area != "000"
+            && area != "666"
+            && !area.starts_with('9')
+            && group != "00"
+            && serial != "0000"
     }
 
     fn is_luhn_valid(candidate: &str) -> bool {

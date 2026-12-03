@@ -252,8 +252,16 @@ impl GitHubAppClient {
 
         Ok(events.iter().any(|ev| {
             ev.event == "labeled"
-                && ev.label.as_ref().map(|l| l.name == "factory:ready").unwrap_or(false)
-                && ev.actor.as_ref().map(|a| owner_ids.contains(&a.id)).unwrap_or(false)
+                && ev
+                    .label
+                    .as_ref()
+                    .map(|l| l.name == "factory:ready")
+                    .unwrap_or(false)
+                && ev
+                    .actor
+                    .as_ref()
+                    .map(|a| owner_ids.contains(&a.id))
+                    .unwrap_or(false)
         }))
     }
 }
@@ -388,11 +396,20 @@ impl IntakeAdapter for GitHubIntakeAdapter {
                     false,
                     None,
                 );
-                let rigor = if labels.iter().any(|l| l.eq_ignore_ascii_case("rigor:vibe") || l == "vibe") {
+                let rigor = if labels
+                    .iter()
+                    .any(|l| l.eq_ignore_ascii_case("rigor:vibe") || l == "vibe")
+                {
                     Some(Rigor::Vibe)
-                } else if labels.iter().any(|l| l.eq_ignore_ascii_case("rigor:strict")) {
+                } else if labels
+                    .iter()
+                    .any(|l| l.eq_ignore_ascii_case("rigor:strict"))
+                {
                     Some(Rigor::Strict)
-                } else if labels.iter().any(|l| l.eq_ignore_ascii_case("rigor:standard")) {
+                } else if labels
+                    .iter()
+                    .any(|l| l.eq_ignore_ascii_case("rigor:standard"))
+                {
                     Some(Rigor::Standard)
                 } else {
                     None
@@ -473,7 +490,12 @@ impl Tracker for GitHubTracker {
         }
         let key = IdempotencyKey::new(id.clone(), None, "update", 0, 0);
         self.client
-            .post_comment_idempotent(&rec.item.target_repo, issue_number, &key, &redacted.redacted)
+            .post_comment_idempotent(
+                &rec.item.target_repo,
+                issue_number,
+                &key,
+                &redacted.redacted,
+            )
             .await
     }
 

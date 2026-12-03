@@ -118,7 +118,12 @@ mod tests {
             secret_in_history_only: false,
         };
         assert_eq!(
-            on_verify_report(&mut st, &policy, &report, &VerifyOutcome::Pass(report.clone())),
+            on_verify_report(
+                &mut st,
+                &policy,
+                &report,
+                &VerifyOutcome::Pass(report.clone())
+            ),
             Transition::PromotedToStandardAndVerify
         );
         assert_eq!(st.rigor, Some(Rigor::Standard));
@@ -161,22 +166,50 @@ mod tests {
 
         // Quiet hours -> Defer
         assert!(matches!(
-            check_circuit_breakers(&host, &policy, 10, 5, 0, NaiveTime::from_hms_opt(23, 30, 0).unwrap()),
+            check_circuit_breakers(
+                &host,
+                &policy,
+                10,
+                5,
+                0,
+                NaiveTime::from_hms_opt(23, 30, 0).unwrap()
+            ),
             Some(Transition::Defer { .. })
         ));
         // Daily cap -> Defer
         assert!(matches!(
-            check_circuit_breakers(&host, &policy, 50, 5, 0, NaiveTime::from_hms_opt(12, 0, 0).unwrap()),
+            check_circuit_breakers(
+                &host,
+                &policy,
+                50,
+                5,
+                0,
+                NaiveTime::from_hms_opt(12, 0, 0).unwrap()
+            ),
             Some(Transition::Defer { .. })
         ));
         // Work item cap -> NeedsHuman
         assert!(matches!(
-            check_circuit_breakers(&host, &policy, 10, 40, 0, NaiveTime::from_hms_opt(12, 0, 0).unwrap()),
+            check_circuit_breakers(
+                &host,
+                &policy,
+                10,
+                40,
+                0,
+                NaiveTime::from_hms_opt(12, 0, 0).unwrap()
+            ),
             Some(Transition::NeedsHuman { .. })
         ));
         // Extra budget granted via resume -> Proceed (None)
         assert_eq!(
-            check_circuit_breakers(&host, &policy, 10, 40, 40, NaiveTime::from_hms_opt(12, 0, 0).unwrap()),
+            check_circuit_breakers(
+                &host,
+                &policy,
+                10,
+                40,
+                40,
+                NaiveTime::from_hms_opt(12, 0, 0).unwrap()
+            ),
             None
         );
     }

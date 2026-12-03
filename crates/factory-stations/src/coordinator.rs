@@ -76,7 +76,10 @@ impl Coordinator {
         info!("sandbox self-test passed");
 
         let open_items = self.ledger.list_work_items(200).await?;
-        info!(open_count = open_items.len(), "startup reconciliation inspected open items");
+        info!(
+            open_count = open_items.len(),
+            "startup reconciliation inspected open items"
+        );
         Ok(())
     }
 
@@ -89,7 +92,11 @@ impl Coordinator {
                     for item in items {
                         if self.ledger.get_work_item(&item.id).await?.is_none() {
                             let id = self.ledger.enqueue(item).await?;
-                            self.emit_event(id, Stage::Queued, format!("enqueued by {}", adapter.name()));
+                            self.emit_event(
+                                id,
+                                Stage::Queued,
+                                format!("enqueued by {}", adapter.name()),
+                            );
                             added += 1;
                         }
                     }

@@ -52,7 +52,12 @@ pub async fn import_bundle_into_bare_repo(
         .arg(format!("HEAD:{target_ref}"))
         .output()
         .await
-        .with_context(|| format!("failed to import bundle into bare repo {}", bare_repo.display()))?;
+        .with_context(|| {
+            format!(
+                "failed to import bundle into bare repo {}",
+                bare_repo.display()
+            )
+        })?;
 
     if !output.status.success() {
         bail!(

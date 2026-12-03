@@ -49,19 +49,27 @@ mod tests {
 
         assert!(validate_connect_request("CONNECT api.anthropic.com:443 HTTP/1.1", &allow).is_ok());
         assert_eq!(
-            validate_connect_request("GET http://api.anthropic.com/ HTTP/1.1", &allow).unwrap_err().0,
+            validate_connect_request("GET http://api.anthropic.com/ HTTP/1.1", &allow)
+                .unwrap_err()
+                .0,
             405
         );
         assert_eq!(
-            validate_connect_request("CONNECT api.anthropic.com:80 HTTP/1.1", &allow).unwrap_err().0,
+            validate_connect_request("CONNECT api.anthropic.com:80 HTTP/1.1", &allow)
+                .unwrap_err()
+                .0,
             403
         );
         assert_eq!(
-            validate_connect_request("CONNECT evil.example.com:443 HTTP/1.1", &allow).unwrap_err().0,
+            validate_connect_request("CONNECT evil.example.com:443 HTTP/1.1", &allow)
+                .unwrap_err()
+                .0,
             403
         );
         assert_eq!(
-            validate_connect_request("CONNECT 1.1.1.1:443 HTTP/1.1", &allow).unwrap_err().0,
+            validate_connect_request("CONNECT 1.1.1.1:443 HTTP/1.1", &allow)
+                .unwrap_err()
+                .0,
             403
         );
     }

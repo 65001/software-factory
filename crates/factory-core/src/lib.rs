@@ -160,7 +160,10 @@ mod tests {
             3,
         );
         assert_eq!(key.raw(), "wk-1:t-2:review:1:3");
-        assert_eq!(key.html_marker(), "<!-- factory:key=wk-1:t-2:review:1:3 -->");
+        assert_eq!(
+            key.html_marker(),
+            "<!-- factory:key=wk-1:t-2:review:1:3 -->"
+        );
     }
 
     fn caps(provider: Provider, family: Option<&str>) -> RunnerCaps {
@@ -197,9 +200,15 @@ mod tests {
         assert!(!copilot_auto.is_independent_from(&claude));
         assert!(!codex.is_independent_from(&copilot_auto));
         // Local pairs keep their rule; Local vs single-vendor frontier stays independent.
-        assert!(caps(Provider::Local, Some("qwen")).is_independent_from(&caps(Provider::Local, Some("llama"))));
+        assert!(
+            caps(Provider::Local, Some("qwen"))
+                .is_independent_from(&caps(Provider::Local, Some("llama")))
+        );
         assert!(caps(Provider::Local, None).is_independent_from(&claude));
-        assert_eq!(serde_json::to_string(&Provider::GitHub).unwrap(), "\"github\"");
+        assert_eq!(
+            serde_json::to_string(&Provider::GitHub).unwrap(),
+            "\"github\""
+        );
         assert_eq!(Provider::GitHub.auth_volume_name(), "factory-auth-github");
     }
 }

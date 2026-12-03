@@ -66,11 +66,7 @@ fn is_forbidden_v6(v6: Ipv6Addr) -> bool {
     let seg0 = v6.segments()[0];
     let is_ula = (seg0 & 0xfe00) == 0xfc00; // fc00::/7 (includes Tailscale fd7a::/16)
     let is_link_local = (seg0 & 0xffc0) == 0xfe80; // fe80::/10
-    v6.is_loopback()
-        || v6.is_unspecified()
-        || v6.is_multicast()
-        || is_ula
-        || is_link_local
+    v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() || is_ula || is_link_local
 }
 
 /// Parses a `CONNECT host:port HTTP/1.1` request line and validates method, port 443,
@@ -90,7 +86,9 @@ pub fn validate_connect_request(
     let Some((host_raw, port_raw)) = authority.rsplit_once(':') else {
         return Err((400, "Bad Request: missing port"));
     };
-    let port: u16 = port_raw.parse().map_err(|_| (400, "Bad Request: invalid port"))?;
+    let port: u16 = port_raw
+        .parse()
+        .map_err(|_| (400, "Bad Request: invalid port"))?;
     if port != 443 {
         return Err((403, "Forbidden: only port 443 is permitted"));
     }
@@ -112,7 +110,10 @@ pub fn validate_connect_request(
 
 /// Resolves `host:port` once and verifies EVERY returned address is public.
 /// Connects directly to the validated `SocketAddr` so DNS rebinding cannot swap targets.
-async fn resolve_and_connect(host: &str, port: u16) -> std::result::Result<TcpStream, (u16, String)> {
+async fn resolve_and_connect(
+    host: &str,
+    port: u16,
+) -> std::result::Result<TcpStream, (u16, String)> {
     let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
         .await
         .map_err(|e| (502, format!("DNS resolution failed: {e}")))?
@@ -126,7 +127,10 @@ async fn resolve_and_connect(host: &str, port: u16) -> std::result::Result<TcpSt
         if is_forbidden_ip(addr.ip()) {
             return Err((
                 403,
-                format!("Forbidden: resolved address {} is in a blocked range", addr.ip()),
+                format!(
+                    "Forbidden: resolved address {} is in a blocked range",
+                    addr.ip()
+                ),
             ));
         }
     }
@@ -150,9 +154,7 @@ async fn resolve_and_connect(host: &str, port: u16) -> std::result::Result<TcpSt
 }
 
 async fn write_http_error(stream: &mut TcpStream, code: u16, msg: &str) {
-    let resp = format!(
-        "HTTP/1.1 {code} {msg}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-    );
+    let resp = format!("HTTP/1.1 {code} {msg}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     let _ = stream.write_all(resp.as_bytes()).await;
     let _ = stream.shutdown().await;
 }

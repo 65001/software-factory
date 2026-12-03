@@ -6,8 +6,8 @@ use crate::metrics::{CheckLabel, FactoryMetrics};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use factory_adapters::{
-    ClaudeCodeRunner, CodexRunner, CopilotRunner, GitHubAppClient, GitHubIntakeAdapter, GitHubTracker,
-    OsKeepAwake, SqliteLedger,
+    ClaudeCodeRunner, CodexRunner, CopilotRunner, GitHubAppClient, GitHubIntakeAdapter,
+    GitHubTracker, OsKeepAwake, SqliteLedger,
 };
 use factory_core::{OperatorAction, Provider, RequestId, WorkId, WorkerId};
 use factory_policy::{
@@ -26,7 +26,11 @@ use tokio::sync::broadcast;
 use tracing::{info, warn};
 
 #[derive(Parser)]
-#[command(name = "factory", version, about = "Deterministic Software Factory broker and CLI")]
+#[command(
+    name = "factory",
+    version,
+    about = "Deterministic Software Factory broker and CLI"
+)]
 struct Cli {
     /// Path to host factory.toml config file
     #[arg(long, global = true)]
@@ -61,27 +65,18 @@ enum Commands {
     /// List pending work items awaiting owner action
     Inbox,
     /// Reply to a clarification question for a work item
-    Reply {
-        work_id: String,
-        message: String,
-    },
+    Reply { work_id: String, message: String },
     /// Approve a sensitive or held work item locally
-    Approve {
-        work_id: String,
-    },
+    Approve { work_id: String },
     /// Approve or reject a pending dependency request
     Dep {
         #[command(subcommand)]
         action: DepCommands,
     },
     /// Cancel an active or pending work item
-    Cancel {
-        work_id: String,
-    },
+    Cancel { work_id: String },
     /// Grant another run budget to a work item that hit max_runs_per_work_item
-    Resume {
-        work_id: String,
-    },
+    Resume { work_id: String },
     /// Run runner & policy conformance checks against the fixture repo
     Conformance {
         #[arg(long, default_value = "fixtures/conformance-repo")]
@@ -141,8 +136,10 @@ fn parse_provider(s: &str) -> Result<Provider> {
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "factory=info,factory_sandbox=info,factory_stations=info,factory_adapters=info".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                "factory=info,factory_sandbox=info,factory_stations=info,factory_adapters=info"
+                    .into()
+            }),
         )
         .init();
 
@@ -155,7 +152,10 @@ async fn main() -> Result<()> {
         }
         Commands::Doctor => {
             let host_cfg = load_host_config(cli.config)?;
-            println!("Host config: OK (daily cap = {}, owners.github = {:?})", host_cfg.budget.max_runs_per_day, host_cfg.owners.github);
+            println!(
+                "Host config: OK (daily cap = {}, owners.github = {:?})",
+                host_cfg.budget.max_runs_per_day, host_cfg.owners.github
+            );
             println!("AC power detected: {}", OsKeepAwake::is_on_ac_power());
 
             match BollardSandbox::connect_local(&host_cfg.images.egress_proxy) {
@@ -208,7 +208,9 @@ async fn main() -> Result<()> {
                     ),
                     Provider::Local => bail!("local provider does not require auth login"),
                 };
-                println!("Ensured persistent auth volume '{vol}' (labeled factory.lifecycle=persistent).");
+                println!(
+                    "Ensured persistent auth volume '{vol}' (labeled factory.lifecycle=persistent)."
+                );
                 println!("Run interactive sign-in with:");
                 println!(
                     "  docker run --rm -it --user 10001:10001 -v {vol}:{mount_target} {image} {login_cmd}"
@@ -339,11 +341,14 @@ async fn main() -> Result<()> {
 
 fn run_conformance(fixture: &Path) -> Result<()> {
     let factory_dir = fixture.join(".factory");
-    let repo_cfg = RepoConfig::from_toml(&std::fs::read_to_string(factory_dir.join("config.toml"))?)?;
-    let policy_cfg = PolicyConfig::from_toml(&std::fs::read_to_string(factory_dir.join("policy.toml"))?)?;
+    let repo_cfg =
+        RepoConfig::from_toml(&std::fs::read_to_string(factory_dir.join("config.toml"))?)?;
+    let policy_cfg =
+        PolicyConfig::from_toml(&std::fs::read_to_string(factory_dir.join("policy.toml"))?)?;
     let deps_cfg = DepsConfig::from_toml(&std::fs::read_to_string(factory_dir.join("deps.toml"))?)?;
-    let followups_cfg =
-        FollowupsConfig::from_yaml(&std::fs::read_to_string(factory_dir.join("followups.yaml"))?)?;
+    let followups_cfg = FollowupsConfig::from_yaml(&std::fs::read_to_string(
+        factory_dir.join("followups.yaml"),
+    )?)?;
     let _det = DeterministicSensitiveDetector::new(&policy_cfg.sensitive.paths)?;
     println!(
         "Conformance fixture OK at {}: profiles={}, rust_deps={}, followup_rust_max_files={}",
@@ -508,7 +513,12 @@ async fn run_serve(host_cfg: HostConfig, allow_no_docker: bool) -> Result<()> {
 
     let listener = tokio::net::TcpListener::bind(&host_cfg.server.bind)
         .await
-        .with_context(|| format!("failed to bind loopback HTTP API on {}", host_cfg.server.bind))?;
+        .with_context(|| {
+            format!(
+                "failed to bind loopback HTTP API on {}",
+                host_cfg.server.bind
+            )
+        })?;
     info!(bind = %host_cfg.server.bind, "factory serve read-only API & /metrics listening");
 
     let poll_interval = Duration::from_secs(host_cfg.server.poll_interval_secs.max(5));

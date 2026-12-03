@@ -64,7 +64,10 @@ impl WorkId {
 
 impl RequestId {
     pub fn generate() -> Self {
-        Self(format!("dep-{}", &Uuid::new_v4().simple().to_string()[..10]))
+        Self(format!(
+            "dep-{}",
+            &Uuid::new_v4().simple().to_string()[..10]
+        ))
     }
 }
 
@@ -131,11 +134,7 @@ impl IdempotencyKey {
     }
 
     pub fn raw(&self) -> String {
-        let scope = self
-            .task_id
-            .as_ref()
-            .map(TaskId::as_str)
-            .unwrap_or("root");
+        let scope = self.task_id.as_ref().map(TaskId::as_str).unwrap_or("root");
         format!(
             "{}:{}:{}:{}:{}",
             self.work_id, scope, self.stage, self.attempt, self.seq

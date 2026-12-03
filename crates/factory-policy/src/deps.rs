@@ -7,12 +7,8 @@ use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DepPolicyEvaluation {
-    Allowlisted {
-        min_release_age: Duration,
-    },
-    RequiresHumanApproval {
-        reasons: Vec<String>,
-    },
+    Allowlisted { min_release_age: Duration },
+    RequiresHumanApproval { reasons: Vec<String> },
 }
 
 /// Evaluates whether a `DepRequest` is covered by `.factory/deps.toml`
@@ -29,7 +25,10 @@ pub fn evaluate_dep_request(
 
     let Some(entry) = table.get(&req.name) else {
         return Ok(DepPolicyEvaluation::RequiresHumanApproval {
-            reasons: vec![format!("package '{}' is not in .factory/deps.toml", req.name)],
+            reasons: vec![format!(
+                "package '{}' is not in .factory/deps.toml",
+                req.name
+            )],
         });
     };
 

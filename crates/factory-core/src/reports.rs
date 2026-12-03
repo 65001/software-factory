@@ -271,16 +271,9 @@ impl Defect {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "verdict", rename_all = "snake_case")]
 pub enum ReviewVerdict {
-    Approve {
-        notes: Vec<Note>,
-    },
-    RequestChanges {
-        fixes: Vec<Fix>,
-        notes: Vec<Note>,
-    },
-    Reject {
-        defects: Vec<Defect>,
-    },
+    Approve { notes: Vec<Note> },
+    RequestChanges { fixes: Vec<Fix>, notes: Vec<Note> },
+    Reject { defects: Vec<Defect> },
 }
 
 impl ReviewVerdict {

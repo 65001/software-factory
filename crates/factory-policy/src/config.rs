@@ -243,7 +243,10 @@ impl Default for EgressConfig {
         let mut providers = HashMap::new();
         providers.insert("anthropic".into(), vec!["api.anthropic.com".into()]);
         providers.insert("openai".into(), vec!["api.openai.com".into()]);
-        providers.insert("google".into(), vec!["generativelanguage.googleapis.com".into()]);
+        providers.insert(
+            "google".into(),
+            vec!["generativelanguage.googleapis.com".into()],
+        );
         providers.insert("github".into(), default_copilot_hosts());
         Self {
             providers,
