@@ -67,31 +67,34 @@ jobs:
           path: release-notes.md
 
   build:
-    name: Build ${{ matrix.target }}
+    name: Build ${{ matrix.name }}
     needs: plan
     if: needs.plan.outputs.release == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: true
       matrix:
+        # `targets` is space-separated. Both macOS targets build on one Apple silicon
+        # runner (x86_64 is cross-compiled): macOS arm64 runners are scarce, and a
+        # second macOS job was repeatedly left unassigned and cancelled.
         include:
-          - { target: x86_64-unknown-linux-gnu,  os: ubuntu-latest }
-          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm }
-          - { target: x86_64-pc-windows-msvc,    os: windows-latest }
-          - { target: aarch64-apple-darwin,      os: macos-latest }
-          - { target: x86_64-apple-darwin,       os: macos-latest } # cross-compiled on Apple silicon
+          - { name: linux-x64,   os: ubuntu-latest,    targets: x86_64-unknown-linux-gnu }
+          - { name: linux-arm64, os: ubuntu-24.04-arm, targets: aarch64-unknown-linux-gnu }
+          - { name: windows-x64, os: windows-latest,   targets: x86_64-pc-windows-msvc }
+          - { name: macos,       os: macos-latest,     targets: aarch64-apple-darwin x86_64-apple-darwin }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust
         shell: bash
         run: |
-          rustup toolchain install stable --profile minimal --target "${{ matrix.target }}"
+          targets=(${{ matrix.targets }})
+          rustup toolchain install stable --profile minimal "${targets[@]/#/--target=}"
           rustup default stable
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.target }}
+          key: ${{ matrix.name }}
 
       - name: Set version ${{ needs.plan.outputs.version }}
         shell: bash
@@ -105,30 +108,35 @@ jobs:
         shell: bash
         # Not --locked: the version change rewrites the workspace crates' entries in
         # Cargo.lock. CI already built the committed lockfile with --locked.
-        run: cargo build --release --target "${{ matrix.target }}" -p factory
+        run: |
+          for target in ${{ matrix.targets }}; do
+            cargo build --release --target "$target" -p factory
+          done
 
       - name: Package
         shell: bash
         env:
           TAG: ${{ needs.plan.outputs.tag }}
-          TARGET: ${{ matrix.target }}
+          TARGETS: ${{ matrix.targets }}
         run: |
-          name="factory-${TAG}-${TARGET}"
-          mkdir -p "staging/${name}" dist
-          exe=""; [[ "$TARGET" == *windows* ]] && exe=".exe"
-          cp "target/${TARGET}/release/factory${exe}" "staging/${name}/"
-          cp README.md LICENSE factory.example.toml "staging/${name}/"
-          cd staging
-          if [[ "$TARGET" == *windows* ]]; then
-            7z a -tzip "../dist/${name}.zip" "${name}" >/dev/null
-          else
-            tar -czf "../dist/${name}.tar.gz" "${name}"
-          fi
-          ls -l ../dist
+          mkdir -p staging dist
+          for TARGET in $TARGETS; do
+            name="factory-${TAG}-${TARGET}"
+            mkdir -p "staging/${name}"
+            exe=""; [[ "$TARGET" == *windows* ]] && exe=".exe"
+            cp "target/${TARGET}/release/factory${exe}" "staging/${name}/"
+            cp README.md LICENSE factory.example.toml "staging/${name}/"
+            if [[ "$TARGET" == *windows* ]]; then
+              (cd staging && 7z a -tzip "../dist/${name}.zip" "${name}" >/dev/null)
+            else
+              tar -C staging -czf "dist/${name}.tar.gz" "${name}"
+            fi
+          done
+          ls -l dist
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dist-${{ matrix.target }}
+          name: dist-${{ matrix.name }}
           path: dist/*
           if-no-files-found: error
 
