@@ -197,12 +197,14 @@ Build runs one official CLI (or the local harness) per task in a container, and 
 |---|---|---|
 | Claude Code | `claude -p … --output-format stream-json` | Anthropic |
 | Codex | `codex exec --json` | OpenAI |
-| Antigravity | `agy -p` (headless; requires one interactive sign-in first, through `factory auth login`) | Google |
+| Antigravity | `agy -p … --output-format stream-json --json-schema <schema> --print-timeout <secs>s` (headless; requires one interactive sign-in first, through `factory auth login`) | Google |
 | FactoryHarnessRunner | The factory's own Rig agent loop against any OpenAI-compatible endpoint (LM Studio, Ollama, llama.cpp, vLLM) | Local |
 
 **FactoryHarnessRunner.** The Rig agent loop runs inside `factory serve`, as trusted Rust code talking to the configured `[local.endpoints]`. Every shell and file tool call it makes runs inside a `--network none` task container through `docker exec`, so the execution container has no network and no credentials. Killing a `docker exec` client doesn't kill what it started, so each call runs as `timeout -k 5 <secs>` in its own process group inside the container, and the container is torn down when the task ends or is cancelled; an orphaned `cargo test` can't hold `target/` locks for later calls.
 
 Local endpoints are discovered through `/v1/models` and probed for context length and tool calling at startup. Each adapter ships a conformance test (a fixture repo with a known task) that runs whenever a CLI version changes; CLI versions are pinned in the container image and recorded per run.
+
+**Antigravity output (checked against `agy` 1.2.7, 2026-12-03).** `--output-format json` prints one object; `stream-json` prints NDJSON events (`init`, then `step_update` with `step_index`, `state`, `step_type`, `text_delta` and per-step `usage`), ending in a `result` event with the same shape as the `json` object. That object carries `conversation_id`, `status` (`SUCCESS` or `ERROR`), `response`, `num_turns`, `duration_seconds` and `usage` (`input_tokens`, `output_tokens`, `thinking_tokens`, `cache_read_tokens`, `total_tokens`). With `--json-schema` (an inline string or a file path) the validated result arrives in `structured_output`; `response` also holds free text, so the runner reads only `structured_output`. A schema costs an extra model turn (`num_turns` 2 instead of 1). When `--print-timeout` expires, `agy` exits with code 3, `status: "ERROR"`, `finished_reason: "print_timeout"`, and stderr carries an `AGY_ERROR:` JSON line with `status`, `reason` and `retryable`; the runner maps that line to `TaskFailure` or `InfraFailure`. Other relevant flags: `--model`, `--effort low|medium|high`, `--mode plan|accept-edits`, `--dangerously-skip-permissions` (only inside the task container), `--sandbox`, `--add-dir`, `--conversation <id>` for resume, and `--disable-slash-commands` so repo text can't expand into commands. Pin `agy` to 1.2.7 in its image and rerun this check when the pin changes.
 
 ```rust
 #[async_trait]
@@ -468,7 +470,7 @@ Per OS: Windows `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)`, m
 | Provider | What the headless CLI exposes | Status | Meter source |
 |---|---|---|---|
 | Claude Code | `--output-format stream-json` emits `rate_limit_event`; recent versions carry `unifiedWindows.five_hour.utilization` and `resetsAt`. The documented `rate_limits.five_hour` / `seven_day` `used_percentage` fields exist only in the interactive status-line input | Headless fields undocumented; older versions sent status only | Reported when present, else estimated |
-| Antigravity | `/usage` (`/quota`) is documented only as an interactive panel. A third-party guide calls `agy -p /usage --output-format json` and reads `groups[].buckets[]` with `remaining_fraction` and `reset_time`, spending no quota | Unofficial; users report stale readings that refresh only on launch | Reported when fresh, else estimated |
+| Antigravity | `agy -p /usage --output-format json` (verified on 1.2.7, 2026-12-03) returns `num_turns: 0` and zero tokens, with `command.data.groups[].buckets[]` carrying `id` (e.g. `gemini-5h`, `gemini-weekly`, `3p-5h`, `3p-weekly`), `window` (`5h` or `weekly`), `remaining_fraction` and `reset_time`. Groups are per model family (Gemini; Claude and GPT), each with its own 5-hour and weekly limits. An untouched bucket reports `remaining_fraction: 1` with `reset_time` at the Unix epoch. On Windows Git Bash, set `MSYS_NO_PATHCONV=1` or `/usage` is rewritten into a path and sent as a prompt | Works but undocumented; staleness reports not yet checked | Reported when fresh, else estimated |
 | Codex | Not yet checked | — | Estimated |
 
 ```rust
@@ -914,7 +916,7 @@ Every station is specified; what remains are a few edge decisions, items for a s
 
 ### Open questions
 
-- [ ] Exact Antigravity CLI flags for structured output, checked against the pinned version.
+- [x] Exact Antigravity CLI flags for structured output, checked against `agy` 1.2.7 (see **Antigravity output** under Runners). No Antigravity image exists yet, so 1.2.7 becomes its pin.
 - [ ] Check what Codex's headless output exposes about remaining quota.
 - [ ] One user reports headless Claude Code (`claude -p`) using about 1.8× more of the 5-hour window than the same work in the interactive TUI; measure this on the factory's own workload before sizing concurrency.
 
