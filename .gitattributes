@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Shell scripts run on Linux runners and in Git Bash; keep them LF.
+*.sh text eol=lf
