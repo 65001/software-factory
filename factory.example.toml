@@ -14,6 +14,8 @@ mirror_to = []
 anthropic = ["api.anthropic.com"]
 openai    = ["api.openai.com"]
 google    = ["generativelanguage.googleapis.com"]
+# Unverified: GitHub documents no hosts for the Copilot CLI.
+github    = ["api.githubcopilot.com", "api.individual.githubcopilot.com", "api.github.com", "github.com"]
 
 [egress.registries]
 hosts = [
@@ -29,3 +31,8 @@ bind = "127.0.0.1:7420"
 database_path = "factory-ledger.sqlite"
 bare_repos_dir = "factory-repos"
 poll_interval_secs = 30
+
+[copilot]
+# Model ID as `copilot --model` takes it. Leave "auto" and Copilot can build but never
+# act as an independent reviewer, because its model family is unknown.
+model = "auto"

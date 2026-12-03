@@ -1,0 +1,12 @@
+FROM factory/base-toolchain:v0.1
+
+# Pinned: the runner's flags and parser were written against this version.
+# Bump only together with a conformance run (see SPEC.md, Runners).
+ARG COPILOT_VERSION=1.0.119
+
+USER root
+RUN npm install -g "@github/copilot@${COPILOT_VERSION}" && npm cache clean --force
+USER 10001:10001
+ENV COPILOT_HOME=/home/factory/.copilot \
+    COPILOT_AUTO_UPDATE=false
+WORKDIR /workspace

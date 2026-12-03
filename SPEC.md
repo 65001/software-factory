@@ -12,7 +12,7 @@ v0.1 folds in five red-team reviews. The first put every agent and tool in Docke
 
 - **Deterministic coordinator.** A native, cross-platform Rust binary runs the line as a state machine. LLMs make judgment calls inside stations; they never enforce gates, budgets or policy.
 - **Stations talk through artifacts, not conversation.** Each station takes a typed input and produces a typed output. The reviewer never sees the builder's transcript because its input type has no field for one.
-- **Official CLIs only.** The coordinator never holds subscription tokens; it runs `claude -p`, `codex exec` and `agy -p` in containers on the user's own machine. Local models are reached through Rig over OpenAI-compatible endpoints.
+- **Official CLIs only.** The coordinator never holds subscription tokens; it runs `claude -p`, `codex exec`, `agy -p` and `copilot -p` in containers on the user's own machine. Local models are reached through Rig over OpenAI-compatible endpoints.
 - **Every untrusted process runs in a container.** Agents, toolchains, scanners and browsers run in Docker with no route out except, for vendor CLIs, an allowlisting egress proxy.
 - **Traits at every seam.** Queue, tracker, runner, sandbox, keep-awake, routing policy, checks and redaction are all traits with swappable backends.
 - **Fail closed.** Unknown PII is treated as PII, missing evidence blocks a dependency, and a sensitive change waits for a human.
@@ -160,7 +160,7 @@ The Router picks a runner each time an agent station starts (Spec, Decompose, Bu
 
 1. **Hard constraints.**
    - The runner supports the task's language profile and isn't cooling down.
-   - **Independent reviewer:** the reviewer must be on a different provider from every excluded builder. Two `Local` runners count as different only if their models are from different model families.
+   - **Independent reviewer:** the reviewer must be on a different provider from every excluded builder. Two `Local` runners count as different only if their models are from different model families. GitHub Copilot serves other vendors' models (Claude, GPT, Gemini), so whenever a Copilot runner is on either side the model families are compared instead of providers: Copilot running Claude is not independent of Claude Code, and a Copilot runner whose model family is unknown (`auto`) is independent of nothing.
    - `PiiData` work runs only on the `[local.pii]` models, in every role (see [PII pipeline](#pii-pipeline)).
    - Trivial tasks go to the `[local.trivial]` builder and reviewer, each meeting its `min_context`; if that table isn't configured, they go to frontier models.
    - Planner runs for non-PII items go to the highest-capacity frontier provider.
@@ -197,6 +197,7 @@ Build runs one official CLI (or the local harness) per task in a container, and 
 |---|---|---|
 | Claude Code | `claude -p … --output-format stream-json` | Anthropic |
 | Codex | `codex exec --json` | OpenAI |
+| GitHub Copilot | `copilot -p … --output-format json --model <model> --allow-all-tools --no-ask-user --no-auto-update --disable-client-telemetry` (headless; credentials in `COPILOT_HOME`, signed in through `factory auth login github`) | GitHub |
 | Antigravity | `agy -p … --output-format stream-json --json-schema <schema> --print-timeout <secs>s` (headless; requires one interactive sign-in first, through `factory auth login`) | Google |
 | FactoryHarnessRunner | The factory's own Rig agent loop against any OpenAI-compatible endpoint (LM Studio, Ollama, llama.cpp, vLLM) | Local |
 
@@ -205,6 +206,10 @@ Build runs one official CLI (or the local harness) per task in a container, and 
 Local endpoints are discovered through `/v1/models` and probed for context length and tool calling at startup. Each adapter ships a conformance test (a fixture repo with a known task) that runs whenever a CLI version changes; CLI versions are pinned in the container image and recorded per run.
 
 **Antigravity output (checked against `agy` 1.2.7, 2026-12-03).** `--output-format json` prints one object; `stream-json` prints NDJSON events (`init`, then `step_update` with `step_index`, `state`, `step_type`, `text_delta` and per-step `usage`), ending in a `result` event with the same shape as the `json` object. That object carries `conversation_id`, `status` (`SUCCESS` or `ERROR`), `response`, `num_turns`, `duration_seconds` and `usage` (`input_tokens`, `output_tokens`, `thinking_tokens`, `cache_read_tokens`, `total_tokens`). With `--json-schema` (an inline string or a file path) the validated result arrives in `structured_output`; `response` also holds free text, so the runner reads only `structured_output`. A schema costs an extra model turn (`num_turns` 2 instead of 1). When `--print-timeout` expires, `agy` exits with code 3, `status: "ERROR"`, `finished_reason: "print_timeout"`, and stderr carries an `AGY_ERROR:` JSON line with `status`, `reason` and `retryable`; the runner maps that line to `TaskFailure` or `InfraFailure`. Other relevant flags: `--model`, `--effort low|medium|high`, `--mode plan|accept-edits`, `--dangerously-skip-permissions` (only inside the task container), `--sandbox`, `--add-dir`, `--conversation <id>` for resume, and `--disable-slash-commands` so repo text can't expand into commands. Pin `agy` to 1.2.7 in its image and rerun this check when the pin changes.
+
+**Copilot specifics (from GitHub's docs for `@github/copilot` 1.0.x, 2026-12-03; not yet run).** Without permission flags a headless run denies every tool request, so the runner passes `--allow-all-tools`; it never passes `--allow-all-paths` or `--allow-all-urls`, and the egress proxy still bounds the network. `--no-ask-user` removes the `ask_user` tool, `--no-auto-update` (plus `COPILOT_AUTO_UPDATE=false`) keeps the pinned version, and `--disable-client-telemetry` drops one egress need. `--output-format json` emits JSONL, but GitHub doesn't document its event schema, so the parser reads it defensively (session ID, token usage and the last assistant text, from whichever field carries them) and the conformance test pins the real shape. Resume is `--resume=<session-id>`. `-p` exits non-zero only when the run is interrupted or the final response is empty; there is no documented exit-code table, turn limit or overall timeout, so the wall-clock limit comes from the sandbox. `COPILOT_HOME=/home/factory/.copilot` points the CLI at the auth volume; with no credential store in the container, the token sits there in plain text.
+
+**Copilot sign-in.** Copilot accepts a fine-grained personal access token with only the *Copilot Requests* permission, or an OAuth token from the Copilot or `gh` CLI apps; classic `ghp_` tokens are rejected. The factory uses the fine-grained token (`copilot login --with-token`), because the Build container can reach `api.github.com` and an OAuth token from `copilot login` or `gh` may carry repository scopes that untrusted code could use to push or read private repos. The model is set per host in `[copilot] model`; leaving it at `auto` is allowed but makes the runner's model family unknown, which bars it from independent review.
 
 ```rust
 #[async_trait]
@@ -472,6 +477,7 @@ Per OS: Windows `SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)`, m
 | Claude Code | `--output-format stream-json` emits `rate_limit_event`; recent versions carry `unifiedWindows.five_hour.utilization` and `resetsAt`. The documented `rate_limits.five_hour` / `seven_day` `used_percentage` fields exist only in the interactive status-line input | Headless fields undocumented; older versions sent status only | Reported when present, else estimated |
 | Antigravity | `agy -p /usage --output-format json` (verified on 1.2.7, 2026-12-03) returns `num_turns: 0` and zero tokens, with `command.data.groups[].buckets[]` carrying `id` (e.g. `gemini-5h`, `gemini-weekly`, `3p-5h`, `3p-weekly`), `window` (`5h` or `weekly`), `remaining_fraction` and `reset_time`. Groups are per model family (Gemini; Claude and GPT), each with its own 5-hour and weekly limits. An untouched bucket reports `remaining_fraction: 1` with `reset_time` at the Unix epoch. On Windows Git Bash, set `MSYS_NO_PATHCONV=1` or `/usage` is rewritten into a path and sent as a prompt | Works but undocumented; staleness reports not yet checked | Reported when fresh, else estimated |
 | Codex | Not yet checked | — | Estimated |
+| GitHub Copilot | Usage is counted in GitHub AI Credits. `/usage` (credits used this session) and `/limits` are interactive; GitHub documents no remaining-quota field in headless output, and `--max-ai-credits` is only a soft per-response cap | Not exposed headlessly | Estimated; cooldown on a quota or rate-limit error |
 
 ```rust
 pub enum QuotaSource { Reported { at: DateTime<Utc> }, Estimated, CooldownOnly }
@@ -686,9 +692,13 @@ mirror_to = []                         # private repos / Jira projects that may 
 anthropic = ["api.anthropic.com"]      # final lists come from the egress red-team item
 openai    = ["api.openai.com"]
 google    = ["<agy API hosts>"]
+github    = ["api.githubcopilot.com", "api.individual.githubcopilot.com", "api.github.com", "github.com"]  # unverified; GitHub documents none
 
 [egress.registries]
 hosts = ["index.crates.io", "static.crates.io", "crates.io", "registry.npmjs.org", "api.deps.dev"]
+
+[copilot]
+model = "auto"                         # set a concrete model ID (as `copilot --model` takes it) so the Router knows its family; "auto" bars Copilot from independent review
 ```
 
 ### Repo config
@@ -909,6 +919,9 @@ All decisions were made on 2026-12-02. Decisions marked *(revised)* and 46–60 
 | 96 | Dependency approvals pin to a request ID and its resolved versions; `dep reject`, `cancel` and issue-close cancellation added | Approvals must cover what was reviewed; the owner needs a stop button |
 | 97 | `max_runs_per_work_item = 40`; daily cap and quiet hours defer, work-item cap goes to `needs-human` with `resume` | 20 was too tight for multi-task features; trips need defined states |
 | 98 | Language profiles by path; GitHub App without `workflows: write` | Polyglot repos (the factory itself); workflow changes always go through the owner |
+| 99 | GitHub Copilot CLI added as a fourth frontier runner (`Provider::GitHub`, volume `factory-auth-github`, image pinned to `@github/copilot@1.0.119`) | Another subscription to spread load across; GitHub documents headless `copilot -p` use |
+| 100 | When a Copilot runner is on either side, reviewer independence compares model families, not providers; unknown family is never independent | Copilot serves Claude, GPT and Gemini models, so a different provider can still be the same model |
+| 101 | Copilot signs in with a fine-grained PAT carrying only *Copilot Requests* | The Build container can reach `api.github.com`; an OAuth token with repo scopes would let untrusted code act on the owner's repos |
 
 ## Open questions and next steps
 
@@ -918,15 +931,16 @@ Every station is specified; what remains are a few edge decisions, items for a s
 
 - [x] Exact Antigravity CLI flags for structured output, checked against `agy` 1.2.7 (see **Antigravity output** under Runners). No Antigravity image exists yet, so 1.2.7 becomes its pin.
 - [ ] Check what Codex's headless output exposes about remaining quota.
+- [ ] Run `copilot -p --output-format json` once and record the JSONL event schema, exit codes on quota and auth errors, and whether any event reports remaining AI Credits; tighten the Copilot parser to match.
 - [ ] One user reports headless Claude Code (`claude -p`) using about 1.8× more of the 5-hour window than the same work in the interactive TUI; measure this on the factory's own workload before sizing concurrency.
 
 ### For the next red-team pass
 
 - [ ] **OAuth in Docker.** How Claude Code, Codex and Antigravity behave when authenticated from a Linux Docker volume: headless OAuth callbacks, device-code flow, token expiry, CLI auto-updates and version deprecation.
 - [ ] **Docker Desktop on Windows.** Bind-mount I/O speed for `cargo build` and `node_modules` across Windows ↔ WSL2, and whether workspaces and caches should live in Linux Docker volumes rather than NTFS bind mounts.
-- [ ] **Egress allowlist completeness.** Whether the official CLIs need secondary hosts beyond their main API (OAuth token refresh, telemetry such as Statsig or Sentry, Google auth endpoints for `agy`).
+- [ ] **Egress allowlist completeness.** Whether the official CLIs need secondary hosts beyond their main API (OAuth token refresh, telemetry such as Statsig or Sentry, Google auth endpoints for `agy`). For Copilot, GitHub documents no hosts at all; the default list (`api.githubcopilot.com`, `api.individual.githubcopilot.com`, `api.github.com`, `github.com`) is a guess, Business and Enterprise plans likely use other `*.githubcopilot.com` hosts, and allowing `api.github.com` from Build is only safe with the Copilot-only PAT.
 - [ ] **Build container residual risk.** Whether the remaining `CONNECT` to the vendor API plus a writable auth volume is acceptable for untrusted repo code, and whether anything in Tiers 0–2 can escape or corrupt the auth volume.
-- [ ] **Auth volume persistence.** If `factory-auth-<provider>` holds CLI config as well as OAuth tokens (for example `~/.claude/settings.json` hooks), untrusted code in Build could plant hooks that run in every later task. Candidate fix: mount only the token file writable and supply config read-only from the factory's own image.
+- [ ] **Auth volume persistence.** If `factory-auth-<provider>` holds CLI config as well as OAuth tokens (for example `~/.claude/settings.json` hooks, or Copilot's `~/.copilot/settings.json`, hooks, MCP config and plugins, all under `COPILOT_HOME`), untrusted code in Build could plant hooks that run in every later task. Candidate fix: mount only the token file writable and supply config read-only from the factory's own image.
 
 ### Next steps
 

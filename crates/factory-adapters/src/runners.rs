@@ -407,7 +407,7 @@ impl Runner for CodexRunner {
             provider: Provider::OpenAi,
             profiles: vec![LanguageProfile::Rust, LanguageProfile::TypescriptVue],
             is_local: false,
-            model_family: Some("codex".into()),
+            model_family: Some("gpt".into()),
             context_tokens: Some(200_000),
             supports_images: true,
             supports_resume: false,
@@ -541,6 +541,318 @@ impl Runner for CodexRunner {
             session_id: None,
             input_tokens: 0,
             output_tokens: 0,
+            duration_ms: start.elapsed().as_millis() as u64,
+            head_sha: None,
+        })
+    }
+}
+
+/// Maps a model ID (as `copilot --model` takes it) to the model family used by the
+/// independent-reviewer rule. `auto` and unrecognised IDs return `None`, which the
+/// Router treats as independent of nothing.
+pub fn model_family_for(model: &str) -> Option<String> {
+    let m = model.trim().to_ascii_lowercase();
+    let family = if m.contains("claude") {
+        "claude"
+    } else if m.starts_with("gpt")
+        || m.contains("codex")
+        || (m.starts_with('o') && m[1..].starts_with(|c: char| c.is_ascii_digit()))
+    {
+        "gpt"
+    } else if m.contains("gemini") {
+        "gemini"
+    } else {
+        return None;
+    };
+    Some(family.to_owned())
+}
+
+#[derive(Debug, Default)]
+pub struct ParsedCopilotStream {
+    pub session_id: Option<String>,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub rate_limited: bool,
+    /// Assistant/result text from each event, in order.
+    pub texts: Vec<String>,
+}
+
+fn first_str<'a>(v: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    for scope in [Some(v), v.get("data")].into_iter().flatten() {
+        for k in keys {
+            if let Some(s) = scope.get(*k).and_then(Value::as_str) {
+                return Some(s);
+            }
+        }
+    }
+    None
+}
+
+fn first_u64(v: &Value, keys: &[&str]) -> Option<u64> {
+    keys.iter().find_map(|k| v.get(*k).and_then(Value::as_u64))
+}
+
+/// Parses `copilot -p --output-format json` JSONL. GitHub does not document the event
+/// schema, so this reads defensively: session ID, token usage and text from whichever
+/// common field names appear, at the top level or under `data`.
+pub fn parse_copilot_jsonl(stdout: &str) -> ParsedCopilotStream {
+    let mut parsed = ParsedCopilotStream::default();
+    for line in stdout.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(line.trim()) else {
+            continue;
+        };
+        if !v.is_object() {
+            continue;
+        }
+        if let Some(sid) = first_str(&v, &["sessionId", "session_id"]) {
+            parsed.session_id = Some(sid.to_owned());
+        }
+        let usage = v.get("usage").or_else(|| v.pointer("/data/usage"));
+        if let Some(u) = usage {
+            if let Some(i) = first_u64(u, &["input_tokens", "inputTokens", "prompt_tokens"]) {
+                parsed.input_tokens = parsed.input_tokens.max(i);
+            }
+            if let Some(o) = first_u64(u, &["output_tokens", "outputTokens", "completion_tokens"]) {
+                parsed.output_tokens = parsed.output_tokens.max(o);
+            }
+        }
+        let ev_type = first_str(&v, &["type", "event"]).unwrap_or("").to_ascii_lowercase();
+        if ev_type.contains("error") {
+            let msg = first_str(&v, &["message", "error"]).unwrap_or("").to_ascii_lowercase();
+            if msg.contains("rate limit") || msg.contains("quota") || msg.contains("429") {
+                parsed.rate_limited = true;
+            }
+            continue;
+        }
+        let is_user = ev_type.contains("user")
+            || first_str(&v, &["role"]).is_some_and(|r| r.eq_ignore_ascii_case("user"));
+        if is_user {
+            continue;
+        }
+        if let Some(text) = first_str(&v, &["result", "content", "text", "message"]) {
+            if !text.trim().is_empty() {
+                parsed.texts.push(text.to_owned());
+            }
+        }
+    }
+    parsed
+}
+
+pub struct CopilotRunner {
+    image: String,
+    model: String,
+    allow_hosts: Vec<String>,
+    vendored_crates_volume: Option<String>,
+    sccache_volume: Option<String>,
+}
+
+impl CopilotRunner {
+    pub fn new(
+        image: impl Into<String>,
+        model: impl Into<String>,
+        allow_hosts: Vec<String>,
+        vendored_crates_volume: Option<String>,
+        sccache_volume: Option<String>,
+    ) -> Self {
+        Self {
+            image: image.into(),
+            model: model.into(),
+            allow_hosts,
+            vendored_crates_volume,
+            sccache_volume,
+        }
+    }
+
+    /// The `copilot` argv for one headless Build run.
+    pub fn argv(&self, prompt: String, resume_session_id: Option<&str>) -> Vec<String> {
+        let mut argv = vec![
+            "copilot".to_owned(),
+            "-p".to_owned(),
+            prompt,
+            "--output-format".to_owned(),
+            "json".to_owned(),
+            format!("--model={}", self.model),
+            // Headless runs deny every tool request without this; paths and URLs stay
+            // restricted, and the egress proxy still bounds the network.
+            "--allow-all-tools".to_owned(),
+            "--no-ask-user".to_owned(),
+            "--no-auto-update".to_owned(),
+            "--disable-client-telemetry".to_owned(),
+            "--log-dir=/tmp/copilot-logs".to_owned(),
+        ];
+        if let Some(sid) = resume_session_id {
+            argv.push(format!("--resume={sid}"));
+        }
+        argv
+    }
+}
+
+#[async_trait]
+impl Runner for CopilotRunner {
+    fn id(&self) -> RunnerId {
+        RunnerId::new("copilot")
+    }
+
+    fn provider(&self) -> Provider {
+        Provider::GitHub
+    }
+
+    fn caps(&self) -> RunnerCaps {
+        RunnerCaps {
+            runner_id: self.id(),
+            provider: Provider::GitHub,
+            profiles: vec![LanguageProfile::Rust, LanguageProfile::TypescriptVue],
+            is_local: false,
+            model_family: model_family_for(&self.model),
+            context_tokens: Some(128_000),
+            supports_images: true,
+            supports_resume: true,
+        }
+    }
+
+    async fn health(&self) -> Result<Health> {
+        Ok(Health {
+            healthy: true,
+            version: Some(self.image.clone()),
+            message: format!("GitHub Copilot containerized runner configured (model {})", self.model),
+        })
+    }
+
+    async fn run(
+        &self,
+        job: BuildJob,
+        sandbox: &dyn Sandbox,
+        events: mpsc::Sender<RunEvent>,
+    ) -> Result<RunOutcome, RunError> {
+        let start = Instant::now();
+        let _ = events
+            .send(RunEvent::Started {
+                runner_id: self.id(),
+            })
+            .await;
+
+        let argv = self.argv(build_prompt(&job), job.resume_session_id.as_deref());
+
+        let mut mounts = vec![
+            Mount {
+                source: MountSource::Volume {
+                    name: job.workspace_volume.clone(),
+                },
+                target: "/workspace".into(),
+                mode: MountMode::ReadWrite,
+            },
+            Mount {
+                source: MountSource::Volume {
+                    name: Provider::GitHub.auth_volume_name(),
+                },
+                target: "/home/factory/.copilot".into(),
+                mode: MountMode::ReadWrite,
+            },
+            Mount {
+                source: MountSource::Tmpfs { size_mb: 512 },
+                target: "/tmp".into(),
+                mode: MountMode::ReadWrite,
+            },
+        ];
+        if let Some(ref v) = self.vendored_crates_volume {
+            mounts.push(Mount {
+                source: MountSource::Volume { name: v.clone() },
+                target: "/vendor".into(),
+                mode: MountMode::ReadOnly,
+            });
+        }
+        if let Some(ref sc) = self.sccache_volume {
+            mounts.push(Mount {
+                source: MountSource::Volume { name: sc.clone() },
+                target: "/sccache".into(),
+                mode: MountMode::ReadOnly,
+            });
+        }
+
+        let policy = SandboxPolicy {
+            image: ImageRef::new(&self.image),
+            mounts,
+            network: NetPolicy::ProxyOnly {
+                provider: Some(Provider::GitHub),
+                allow_hosts: self.allow_hosts.clone(),
+            },
+            limits: ResourceLimits {
+                wall_clock: job.route.wall_clock_limit,
+                ..Default::default()
+            },
+            env: vec![
+                ("CARGO_INCREMENTAL".into(), "0".into()),
+                ("RUSTC_WRAPPER".into(), "sccache".into()),
+                ("SCCACHE_DIR".into(), "/sccache".into()),
+                ("SCCACHE_LOCAL_RW_MODE".into(), "READ_ONLY".into()),
+                ("COPILOT_HOME".into(), "/home/factory/.copilot".into()),
+                // The rootfs is read-only; the default cache is ~/.cache/copilot.
+                ("COPILOT_CACHE_HOME".into(), "/tmp/copilot-cache".into()),
+                ("COPILOT_AUTO_UPDATE".into(), "false".into()),
+            ],
+            workdir: Some("/workspace".into()),
+            user: SandboxPolicy::default_user(),
+            read_only_rootfs: true,
+            provider_auth_lock: Some(Provider::GitHub),
+        };
+
+        let output = sandbox
+            .run_command(SandboxCommand { argv, stdin: None }, &policy)
+            .await
+            .map_err(|e| {
+                RunError::Infra(InfraFailure::ContainerError {
+                    message: e.to_string(),
+                })
+            })?;
+
+        if output.timed_out {
+            return Err(RunError::Task(TaskFailure {
+                reason: "copilot builder exceeded wall-clock limit".into(),
+                timed_out: true,
+            }));
+        }
+
+        let parsed = parse_copilot_jsonl(&output.stdout);
+        let lower_err = output.stderr.to_ascii_lowercase();
+        if parsed.rate_limited
+            || lower_err.contains("rate limit")
+            || lower_err.contains("quota")
+            || lower_err.contains("429")
+        {
+            return Err(RunError::Infra(InfraFailure::QuotaExhausted {
+                provider: Provider::GitHub,
+                resets_at: None,
+                message: output.stderr,
+            }));
+        }
+
+        if output.exit_code != 0 {
+            return Err(RunError::Infra(InfraFailure::CliCrash {
+                exit_code: Some(output.exit_code as i32),
+                stderr: output.stderr,
+            }));
+        }
+
+        let _ = events
+            .send(RunEvent::TokenUsage {
+                input_tokens: parsed.input_tokens,
+                output_tokens: parsed.output_tokens,
+            })
+            .await;
+
+        let report = parsed
+            .texts
+            .iter()
+            .rev()
+            .find_map(|t| extract_build_report(t))
+            .or_else(|| extract_build_report(&output.stdout));
+
+        Ok(RunOutcome {
+            report,
+            raw_output: output.stdout,
+            session_id: parsed.session_id,
+            input_tokens: parsed.input_tokens,
+            output_tokens: parsed.output_tokens,
             duration_ms: start.elapsed().as_millis() as u64,
             head_sha: None,
         })

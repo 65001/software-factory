@@ -44,6 +44,8 @@ pub struct HostConfig {
     pub server: ServerConfig,
     #[serde(default)]
     pub images: ImagesConfig,
+    #[serde(default)]
+    pub copilot: CopilotConfig,
 }
 
 impl HostConfig {
@@ -242,9 +244,42 @@ impl Default for EgressConfig {
         providers.insert("anthropic".into(), vec!["api.anthropic.com".into()]);
         providers.insert("openai".into(), vec!["api.openai.com".into()]);
         providers.insert("google".into(), vec!["generativelanguage.googleapis.com".into()]);
+        providers.insert("github".into(), default_copilot_hosts());
         Self {
             providers,
             registries: RegistryEgressConfig::default(),
+        }
+    }
+}
+
+/// Hosts the Copilot CLI is assumed to need. GitHub documents none, so this list
+/// is unverified (see the egress red-team item in SPEC.md).
+pub fn default_copilot_hosts() -> Vec<String> {
+    vec![
+        "api.githubcopilot.com".into(),
+        "api.individual.githubcopilot.com".into(),
+        "api.github.com".into(),
+        "github.com".into(),
+    ]
+}
+
+/// Host-level GitHub Copilot settings (`[copilot]` in factory.toml).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CopilotConfig {
+    /// Model ID passed to `copilot --model`. `auto` leaves the model family unknown,
+    /// which bars the Copilot runner from independent review.
+    #[serde(default = "default_copilot_model")]
+    pub model: String,
+}
+
+fn default_copilot_model() -> String {
+    "auto".to_owned()
+}
+
+impl Default for CopilotConfig {
+    fn default() -> Self {
+        Self {
+            model: default_copilot_model(),
         }
     }
 }
@@ -335,6 +370,8 @@ pub struct ImagesConfig {
     pub claude: String,
     #[serde(default = "default_codex_image")]
     pub codex: String,
+    #[serde(default = "default_copilot_image")]
+    pub copilot: String,
     #[serde(default = "default_egress_image")]
     pub egress_proxy: String,
     #[serde(default = "default_trivy_image")]
@@ -350,6 +387,9 @@ fn default_claude_image() -> String {
 fn default_codex_image() -> String {
     "factory/codex:v0.1".to_owned()
 }
+fn default_copilot_image() -> String {
+    "factory/copilot:v0.1".to_owned()
+}
 fn default_egress_image() -> String {
     "factory/egress-proxy:v0.1".to_owned()
 }
@@ -363,6 +403,7 @@ impl Default for ImagesConfig {
             base_toolchain: default_base_image(),
             claude: default_claude_image(),
             codex: default_codex_image(),
+            copilot: default_copilot_image(),
             egress_proxy: default_egress_image(),
             trivy: default_trivy_image(),
         }

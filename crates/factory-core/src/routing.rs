@@ -11,6 +11,10 @@ pub enum Provider {
     Anthropic,
     OpenAi,
     Google,
+    /// GitHub Copilot CLI. Serves models from several vendors, so reviewer
+    /// independence is judged by model family (see `RunnerCaps::is_independent_from`).
+    #[serde(rename = "github")]
+    GitHub,
     Local,
 }
 
@@ -20,12 +24,28 @@ impl Provider {
             Provider::Anthropic => "anthropic",
             Provider::OpenAi => "openai",
             Provider::Google => "google",
+            Provider::GitHub => "github",
             Provider::Local => "local",
         }
     }
 
     pub fn is_frontier(&self) -> bool {
         !matches!(self, Provider::Local)
+    }
+
+    /// Every provider, for code that keeps per-provider state (locks, usage readings).
+    pub const ALL: [Provider; 5] = [
+        Provider::Anthropic,
+        Provider::OpenAi,
+        Provider::Google,
+        Provider::GitHub,
+        Provider::Local,
+    ];
+
+    /// True when one provider fronts models from several vendors, so the provider
+    /// alone says nothing about which model did the work.
+    pub fn is_multi_vendor(&self) -> bool {
+        matches!(self, Provider::GitHub)
     }
 
     pub fn auth_volume_name(&self) -> String {
@@ -47,18 +67,20 @@ pub struct RunnerCaps {
 
 impl RunnerCaps {
     /// Independent reviewer rule:
-    /// Different provider, OR both `Local` with distinct model families.
+    /// - Different single-vendor providers are independent.
+    /// - Two `Local` runners, or any pair involving a multi-vendor provider (Copilot),
+    ///   are independent only if both model families are known and differ.
+    /// - Otherwise (same single-vendor provider) they are not independent.
     pub fn is_independent_from(&self, other: &RunnerCaps) -> bool {
-        if self.provider != other.provider {
-            return true;
+        let compare_families = self.provider.is_multi_vendor()
+            || other.provider.is_multi_vendor()
+            || (self.provider == Provider::Local && other.provider == Provider::Local);
+        if !compare_families {
+            return self.provider != other.provider;
         }
-        if self.provider == Provider::Local {
-            match (&self.model_family, &other.model_family) {
-                (Some(a), Some(b)) => !a.eq_ignore_ascii_case(b),
-                _ => false,
-            }
-        } else {
-            false
+        match (&self.model_family, &other.model_family) {
+            (Some(a), Some(b)) => !a.eq_ignore_ascii_case(b),
+            _ => false,
         }
     }
 }

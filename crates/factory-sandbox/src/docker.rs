@@ -37,12 +37,7 @@ impl BollardSandbox {
         let docker = Docker::connect_with_local_defaults()
             .context("failed to connect to local Docker/Podman daemon via bollard")?;
         let mut auth_locks = HashMap::new();
-        for p in [
-            Provider::Anthropic,
-            Provider::OpenAi,
-            Provider::Google,
-            Provider::Local,
-        ] {
+        for p in Provider::ALL {
             auth_locks.insert(p, Arc::new(Mutex::new(())));
         }
         Ok(Self {

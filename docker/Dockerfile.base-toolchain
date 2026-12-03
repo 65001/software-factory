@@ -21,7 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Fixed UID:GID across every image sharing factory-auth-* volumes (SPEC.md L587)
 RUN groupadd -g ${FACTORY_GID} factory \
     && useradd -m -u ${FACTORY_UID} -g ${FACTORY_GID} -s /bin/bash factory \
-    && mkdir -p /workspace /vendor /sccache /home/factory/.claude /home/factory/.codex /home/factory/.gemini \
+    && mkdir -p /workspace /vendor /sccache /home/factory/.claude /home/factory/.codex /home/factory/.copilot /home/factory/.gemini \
     && chown -R ${FACTORY_UID}:${FACTORY_GID} /workspace /vendor /sccache /home/factory
 
 ENV CARGO_INCREMENTAL=0 \

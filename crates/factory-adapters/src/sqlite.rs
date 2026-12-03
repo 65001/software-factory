@@ -621,12 +621,7 @@ impl WorkQueue for SqliteLedger {
 impl UsageMeter for SqliteLedger {
     async fn snapshot(&self, now: DateTime<Utc>) -> Result<UsageSnapshot> {
         let mut readings = HashMap::new();
-        for p in [
-            Provider::Anthropic,
-            Provider::OpenAi,
-            Provider::Google,
-            Provider::Local,
-        ] {
+        for p in Provider::ALL {
             readings.insert(p, self.reading_for(p, now).await?);
         }
         Ok(UsageSnapshot {

@@ -111,4 +111,57 @@ mod tests {
         let report = extract_build_report(&parsed.final_result_text).expect("report parsed");
         assert_eq!(report.goal, "g");
     }
+
+    #[test]
+    fn inv_0052_copilot_jsonl_parses_session_usage_and_report() {
+        let stream = r#"
+{"type":"session.start","data":{"sessionId":"cp-77"}}
+{"type":"user.message","data":{"content":"```json\n{\"goal\":\"from-prompt\",\"what_changed\":[],\"why\":\"w\",\"invariant_tests\":[],\"removed_tests\":[],\"declared_routes\":[],\"assumptions\":[],\"dependency_requests\":[]}\n```"}}
+{"type":"assistant.message","data":{"content":"Working on it."}}
+not json at all
+{"type":"assistant.message","data":{"content":"```json\n{\"goal\":\"g\",\"what_changed\":[],\"why\":\"w\",\"invariant_tests\":[],\"removed_tests\":[],\"declared_routes\":[],\"assumptions\":[],\"dependency_requests\":[]}\n```"},"usage":{"inputTokens":900,"outputTokens":300}}
+"#;
+        let parsed = parse_copilot_jsonl(stream);
+        assert_eq!(parsed.session_id.as_deref(), Some("cp-77"));
+        assert_eq!(parsed.input_tokens, 900);
+        assert_eq!(parsed.output_tokens, 300);
+        assert!(!parsed.rate_limited);
+        // The user prompt is skipped, so its report never wins.
+        let report = parsed
+            .texts
+            .iter()
+            .rev()
+            .find_map(|t| extract_build_report(t))
+            .expect("report parsed");
+        assert_eq!(report.goal, "g");
+
+        let limited = parse_copilot_jsonl(r#"{"type":"error","message":"Rate limit exceeded (429)"}"#);
+        assert!(limited.rate_limited);
+    }
+
+    #[test]
+    fn inv_0053_copilot_argv_and_model_family() {
+        use factory_traits::Runner;
+        let runner = CopilotRunner::new("factory/copilot:v0.1", "claude-sonnet-x", vec![], None, None);
+        let argv = runner.argv("do it".into(), Some("cp-1"));
+        assert_eq!(&argv[..3], &["copilot", "-p", "do it"]);
+        for flag in [
+            "--allow-all-tools",
+            "--no-ask-user",
+            "--no-auto-update",
+            "--model=claude-sonnet-x",
+            "--resume=cp-1",
+        ] {
+            assert!(argv.iter().any(|a| a == flag), "missing {flag}");
+        }
+        assert!(!argv.iter().any(|a| a == "--allow-all" || a == "--yolo" || a.starts_with("--allow-all-paths") || a.starts_with("--allow-all-urls")));
+        assert_eq!(runner.caps().provider, Provider::GitHub);
+        assert_eq!(runner.caps().model_family.as_deref(), Some("claude"));
+
+        assert_eq!(model_family_for("gpt-5.5").as_deref(), Some("gpt"));
+        assert_eq!(model_family_for("o4-mini").as_deref(), Some("gpt"));
+        assert_eq!(model_family_for("Gemini-4-Pro").as_deref(), Some("gemini"));
+        assert_eq!(model_family_for("auto"), None);
+        assert_eq!(model_family_for("opus"), None);
+    }
 }

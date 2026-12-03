@@ -6,7 +6,7 @@ use crate::metrics::{CheckLabel, FactoryMetrics};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use factory_adapters::{
-    ClaudeCodeRunner, CodexRunner, GitHubAppClient, GitHubIntakeAdapter, GitHubTracker,
+    ClaudeCodeRunner, CodexRunner, CopilotRunner, GitHubAppClient, GitHubIntakeAdapter, GitHubTracker,
     OsKeepAwake, SqliteLedger,
 };
 use factory_core::{OperatorAction, Provider, RequestId, WorkId, WorkerId};
@@ -91,7 +91,7 @@ enum Commands {
 
 #[derive(Subcommand)]
 enum AuthCommands {
-    /// Run an interactive container to sign in to a provider CLI (`anthropic`, `openai`, `google`)
+    /// Run an interactive container to sign in to a provider CLI (`anthropic`, `openai`, `google`, `github`)
     Login { provider: String },
 }
 
@@ -132,7 +132,8 @@ fn parse_provider(s: &str) -> Result<Provider> {
         "anthropic" | "claude" => Ok(Provider::Anthropic),
         "openai" | "codex" => Ok(Provider::OpenAi),
         "google" | "agy" | "antigravity" => Ok(Provider::Google),
-        _ => bail!("unknown provider '{s}' (expected anthropic, openai, or google)"),
+        "github" | "copilot" => Ok(Provider::GitHub),
+        _ => bail!("unknown provider '{s}' (expected anthropic, openai, google, or github)"),
     }
 }
 
@@ -200,6 +201,11 @@ async fn main() -> Result<()> {
                         "/home/factory/.gemini",
                         "agy auth login",
                     ),
+                    Provider::GitHub => (
+                        host_cfg.images.copilot.as_str(),
+                        "/home/factory/.copilot",
+                        "copilot login --with-token",
+                    ),
                     Provider::Local => bail!("local provider does not require auth login"),
                 };
                 println!("Ensured persistent auth volume '{vol}' (labeled factory.lifecycle=persistent).");
@@ -207,6 +213,11 @@ async fn main() -> Result<()> {
                 println!(
                     "  docker run --rm -it --user 10001:10001 -v {vol}:{mount_target} {image} {login_cmd}"
                 );
+                if prov == Provider::GitHub {
+                    println!(
+                        "Paste a fine-grained personal access token that has ONLY the \"Copilot Requests\"                          permission, then press Ctrl-D. Do not use a `copilot login` or `gh` OAuth token:                          Build containers can reach api.github.com, and those tokens may carry repo scopes."
+                    );
+                }
             }
         },
         Commands::Inbox => {
@@ -419,6 +430,13 @@ async fn run_serve(host_cfg: HostConfig, allow_no_docker: bool) -> Result<()> {
         .cloned()
         .unwrap_or_else(|| vec!["api.openai.com".into()]);
 
+    let copilot_hosts = host_cfg
+        .egress
+        .providers
+        .get("github")
+        .cloned()
+        .unwrap_or_else(factory_policy::default_copilot_hosts);
+
     let runners: Vec<Arc<dyn Runner>> = vec![
         Arc::new(ClaudeCodeRunner::new(
             &host_cfg.images.claude,
@@ -429,6 +447,13 @@ async fn run_serve(host_cfg: HostConfig, allow_no_docker: bool) -> Result<()> {
         Arc::new(CodexRunner::new(
             &host_cfg.images.codex,
             codex_hosts,
+            None,
+            None,
+        )),
+        Arc::new(CopilotRunner::new(
+            &host_cfg.images.copilot,
+            &host_cfg.copilot.model,
+            copilot_hosts,
             None,
             None,
         )),

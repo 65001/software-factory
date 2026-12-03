@@ -162,4 +162,44 @@ mod tests {
         assert_eq!(key.raw(), "wk-1:t-2:review:1:3");
         assert_eq!(key.html_marker(), "<!-- factory:key=wk-1:t-2:review:1:3 -->");
     }
+
+    fn caps(provider: Provider, family: Option<&str>) -> RunnerCaps {
+        RunnerCaps {
+            runner_id: RunnerId::new(provider.as_str()),
+            provider,
+            profiles: vec![LanguageProfile::Rust],
+            is_local: provider == Provider::Local,
+            model_family: family.map(str::to_owned),
+            context_tokens: None,
+            supports_images: false,
+            supports_resume: false,
+        }
+    }
+
+    #[test]
+    fn inv_0051_copilot_independence_compares_model_families() {
+        let claude = caps(Provider::Anthropic, Some("claude"));
+        let codex = caps(Provider::OpenAi, Some("gpt"));
+        let copilot_claude = caps(Provider::GitHub, Some("claude"));
+        let copilot_gpt = caps(Provider::GitHub, Some("gpt"));
+        let copilot_auto = caps(Provider::GitHub, None);
+
+        // Single-vendor providers: unchanged rule.
+        assert!(claude.is_independent_from(&codex));
+        assert!(!claude.is_independent_from(&claude));
+        // Copilot on either side: model family decides, in both directions.
+        assert!(!copilot_claude.is_independent_from(&claude));
+        assert!(!claude.is_independent_from(&copilot_claude));
+        assert!(copilot_claude.is_independent_from(&codex));
+        assert!(copilot_gpt.is_independent_from(&copilot_claude));
+        assert!(!copilot_gpt.is_independent_from(&codex));
+        // Unknown family is independent of nothing.
+        assert!(!copilot_auto.is_independent_from(&claude));
+        assert!(!codex.is_independent_from(&copilot_auto));
+        // Local pairs keep their rule; Local vs single-vendor frontier stays independent.
+        assert!(caps(Provider::Local, Some("qwen")).is_independent_from(&caps(Provider::Local, Some("llama"))));
+        assert!(caps(Provider::Local, None).is_independent_from(&claude));
+        assert_eq!(serde_json::to_string(&Provider::GitHub).unwrap(), "\"github\"");
+        assert_eq!(Provider::GitHub.auth_volume_name(), "factory-auth-github");
+    }
 }
