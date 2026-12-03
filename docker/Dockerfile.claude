@@ -1,6 +1,15 @@
-FROM factory/base-toolchain:v0.1
+FROM factory/base-toolchain:v0.2
+
+# Pinned; bump deliberately and rerun the Phase 1 container checks (SPEC.md, Runners).
+ARG CLAUDE_CODE_VERSION=2.1.335
 
 USER root
-RUN npm install -g @anthropic-ai/claude-code@latest && npm cache clean --force
+RUN npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} && npm cache clean --force
+
+# Auth and settings live in the factory-auth-anthropic volume; no self-update on the
+# read-only rootfs.
+ENV CLAUDE_CONFIG_DIR=/home/factory/.claude \
+    DISABLE_AUTOUPDATER=1
+
 USER 10001:10001
 WORKDIR /workspace

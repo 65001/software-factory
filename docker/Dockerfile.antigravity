@@ -1,0 +1,28 @@
+FROM factory/base-toolchain:v0.2
+
+# Google Antigravity CLI (`agy`). Google only publishes the latest build through
+# the auto-updater manifest
+# (https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json),
+# so older versions such as 1.2.7 can't be fetched; pin the exact URL and SHA-512 from it.
+# The build-id suffix in the URL changes with every release, so bump URL and checksum together.
+ARG AGY_VERSION=1.5.23
+ARG AGY_URL=https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.23-4790387785728000/linux-x64/cli_linux_x64.tar.gz
+ARG AGY_SHA512=cc4e39f1b45ea810ffebb0616d0d411202462429078fc95bd70ca944f6d9845c55b07c2a768107b19460aa8b7cdd83ec6894d050d43eba56dcee36414ca88397
+
+USER root
+RUN curl -fsSL -o /tmp/agy.tar.gz "${AGY_URL}" \
+    && echo "${AGY_SHA512}  /tmp/agy.tar.gz" | sha512sum -c - \
+    && tar -xzf /tmp/agy.tar.gz -C /usr/local/bin antigravity \
+    && mv /usr/local/bin/antigravity /usr/local/bin/agy \
+    && chmod 0755 /usr/local/bin/agy \
+    && rm /tmp/agy.tar.gz \
+    && agy --version | grep -qx "${AGY_VERSION}"
+
+# The binary lives on the read-only rootfs and must never replace itself; tokens go
+# to files under ~/.gemini (the factory-auth-google volume) because the container
+# has no keyring.
+ENV AGY_CLI_DISABLE_AUTO_UPDATE=1 \
+    AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1
+
+USER 10001:10001
+WORKDIR /workspace

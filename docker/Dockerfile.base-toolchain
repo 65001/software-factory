@@ -16,6 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && curl -fsSL "https://github.com/mozilla/sccache/releases/download/v${SCCACHE_VERSION}/sccache-v${SCCACHE_VERSION}-${arch}-unknown-linux-musl.tar.gz" \
        | tar -xz --strip-components=1 -C /usr/local/bin "sccache-v${SCCACHE_VERSION}-${arch}-unknown-linux-musl/sccache" \
     && chmod +x /usr/local/bin/sccache \
+    && rustup component add rustfmt clippy \
     && rm -rf /var/lib/apt/lists/*
 
 # Fixed UID:GID across every image sharing factory-auth-* volumes (SPEC.md L587)
