@@ -44,8 +44,10 @@ impl Provider {
 
     /// True when one provider fronts models from several vendors, so the provider
     /// alone says nothing about which model did the work.
+    /// Copilot (GitHub) and Antigravity (Google) both serve Claude and GPT models as
+    /// well as their own.
     pub fn is_multi_vendor(&self) -> bool {
-        matches!(self, Provider::GitHub)
+        matches!(self, Provider::GitHub | Provider::Google)
     }
 
     pub fn auth_volume_name(&self) -> String {

@@ -46,6 +46,10 @@ pub struct HostConfig {
     pub images: ImagesConfig,
     #[serde(default)]
     pub copilot: CopilotConfig,
+    #[serde(default)]
+    pub antigravity: AntigravityConfig,
+    #[serde(default)]
+    pub runners: RunnersConfig,
 }
 
 impl HostConfig {
@@ -73,6 +77,19 @@ impl HostConfig {
         }
         if let Some(ref qh) = self.budget.quiet_hours {
             parse_quiet_hours(qh)?;
+        }
+        const KNOWN_RUNNERS: [&str; 4] = ["claude", "codex", "copilot", "antigravity"];
+        for r in &self.runners.enabled {
+            if !KNOWN_RUNNERS.iter().any(|k| k.eq_ignore_ascii_case(r)) {
+                bail!(
+                    "unknown runner '{r}' in [runners] enabled (expected one of {KNOWN_RUNNERS:?})"
+                );
+            }
+        }
+        if let Some(effort) = self.antigravity.effort.as_deref() {
+            if !matches!(effort, "low" | "medium" | "high") {
+                bail!("[antigravity] effort must be low, medium or high (got '{effort}')");
+            }
         }
         Ok(())
     }
@@ -266,6 +283,48 @@ pub fn default_copilot_hosts() -> Vec<String> {
     ]
 }
 
+/// Which frontier runners `factory serve` registers (`[runners]` in factory.toml).
+/// A runner is registered only if it is listed here and its image exists locally.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RunnersConfig {
+    /// Runner IDs: `claude`, `codex`, `copilot`, `antigravity`.
+    #[serde(default = "default_enabled_runners")]
+    pub enabled: Vec<String>,
+}
+
+fn default_enabled_runners() -> Vec<String> {
+    vec!["claude".to_owned(), "antigravity".to_owned()]
+}
+
+impl Default for RunnersConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_enabled_runners(),
+        }
+    }
+}
+
+impl RunnersConfig {
+    pub fn is_enabled(&self, runner_id: &str) -> bool {
+        self.enabled
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(runner_id))
+    }
+}
+
+/// Host-level Antigravity settings (`[antigravity]` in factory.toml).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AntigravityConfig {
+    /// Model ID passed to `agy --model`. Antigravity serves Gemini, Claude and GPT
+    /// models, so a concrete model is needed for the Router to know its family;
+    /// unset means the family is unknown and the runner can build but never review.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// `agy --effort`: low, medium or high.
+    #[serde(default)]
+    pub effort: Option<String>,
+}
+
 /// Host-level GitHub Copilot settings (`[copilot]` in factory.toml).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CopilotConfig {
@@ -375,6 +434,8 @@ pub struct ImagesConfig {
     pub codex: String,
     #[serde(default = "default_copilot_image")]
     pub copilot: String,
+    #[serde(default = "default_antigravity_image")]
+    pub antigravity: String,
     #[serde(default = "default_egress_image")]
     pub egress_proxy: String,
     #[serde(default = "default_trivy_image")]
@@ -389,6 +450,9 @@ fn default_claude_image() -> String {
 }
 fn default_codex_image() -> String {
     "factory/codex:v0.1".to_owned()
+}
+fn default_antigravity_image() -> String {
+    "factory/antigravity:v0.1".to_owned()
 }
 fn default_copilot_image() -> String {
     "factory/copilot:v0.1".to_owned()
@@ -407,6 +471,7 @@ impl Default for ImagesConfig {
             claude: default_claude_image(),
             codex: default_codex_image(),
             copilot: default_copilot_image(),
+            antigravity: default_antigravity_image(),
             egress_proxy: default_egress_image(),
             trivy: default_trivy_image(),
         }

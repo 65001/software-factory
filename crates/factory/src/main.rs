@@ -77,6 +77,8 @@ enum Commands {
     Cancel { work_id: String },
     /// Grant another run budget to a work item that hit max_runs_per_work_item
     Resume { work_id: String },
+    /// Put a work item back in the queue: stage `queued`, lease and retry delay cleared
+    Requeue { work_id: String },
     /// Run runner & policy conformance checks against the fixture repo
     Conformance {
         #[arg(long, default_value = "fixtures/conformance-repo")]
@@ -327,6 +329,15 @@ async fn main() -> Result<()> {
                 .await?;
             println!("Resumed {work_id} with +{grant} run budget.");
         }
+        Commands::Requeue { work_id } => {
+            let host_cfg = load_host_config(cli.config)?;
+            let ledger = SqliteLedger::connect(&host_cfg.server.database_path).await?;
+            if ledger.requeue(&WorkId::new(&work_id)).await? {
+                println!("Requeued {work_id}.");
+            } else {
+                bail!("no work item {work_id}");
+            }
+        }
         Commands::Conformance { fixture } => {
             run_conformance(&fixture)?;
         }
@@ -414,13 +425,25 @@ async fn run_serve(host_cfg: HostConfig, allow_no_docker: bool) -> Result<()> {
         bail!("sandbox self-test failed; refusing to start factory serve");
     }
 
+    // Images must exist before a runner is registered: a runner without its image
+    // would win routing and then fail every run as an infra error.
+    let mut images_present = std::collections::HashMap::new();
+    for image in [
+        &host_cfg.images.claude,
+        &host_cfg.images.codex,
+        &host_cfg.images.copilot,
+        &host_cfg.images.antigravity,
+    ] {
+        images_present.insert(image.clone(), sandbox.image_exists(image).await);
+    }
+
     let sandbox_arc: Arc<dyn Sandbox> = Arc::new(sandbox);
     if selftest.all_passed {
         let _ = sandbox_arc.reap_orphans().await?;
     }
 
     let default_policy = PolicyConfig::default();
-    let router = CapacityRouter::from_configs(&host_cfg, &default_policy);
+    let mut router = CapacityRouter::from_configs(&host_cfg, &default_policy);
 
     let claude_hosts = host_cfg
         .egress
@@ -442,27 +465,61 @@ async fn run_serve(host_cfg: HostConfig, allow_no_docker: bool) -> Result<()> {
         .cloned()
         .unwrap_or_else(factory_policy::default_copilot_hosts);
 
-    let runners: Vec<Arc<dyn Runner>> = vec![
-        Arc::new(ClaudeCodeRunner::new(
+    let candidates: Vec<(&str, &String, Arc<dyn Runner>)> = vec![
+        (
+            "claude",
             &host_cfg.images.claude,
-            claude_hosts,
-            None,
-            None,
-        )),
-        Arc::new(CodexRunner::new(
+            Arc::new(ClaudeCodeRunner::new(
+                &host_cfg.images.claude,
+                claude_hosts,
+                None,
+                None,
+            )),
+        ),
+        (
+            "codex",
             &host_cfg.images.codex,
-            codex_hosts,
-            None,
-            None,
-        )),
-        Arc::new(CopilotRunner::new(
+            Arc::new(CodexRunner::new(
+                &host_cfg.images.codex,
+                codex_hosts,
+                None,
+                None,
+            )),
+        ),
+        (
+            "copilot",
             &host_cfg.images.copilot,
-            &host_cfg.copilot.model,
-            copilot_hosts,
-            None,
-            None,
-        )),
+            Arc::new(CopilotRunner::new(
+                &host_cfg.images.copilot,
+                &host_cfg.copilot.model,
+                copilot_hosts,
+                None,
+                None,
+            )),
+        ),
     ];
+    let mut runners: Vec<Arc<dyn Runner>> = Vec::new();
+    for (id, image, runner) in candidates {
+        if !host_cfg.runners.is_enabled(id) {
+            continue;
+        }
+        if images_present.get(image).copied().unwrap_or(false) {
+            info!(runner = id, image = %image, "registered runner");
+            runners.push(runner);
+        } else {
+            warn!(runner = id, image = %image, "runner enabled but its image is missing; not registered (build it from docker/)");
+        }
+    }
+    if host_cfg.runners.is_enabled("antigravity") {
+        warn!("runner 'antigravity' is enabled but not implemented yet; not registered");
+    }
+    if runners.is_empty() {
+        warn!("no runners registered; work items will wait until a runner is available");
+    }
+    let caps: Vec<_> = runners.iter().map(|r| r.caps()).collect();
+    for dropped in router.disable_unavailable_local_roles(&caps) {
+        warn!(runner = %dropped, "configured local model role has no registered runner; Trivial tasks use frontier runners, PiiData waits for a human");
+    }
 
     let mut intake_adapters: Vec<Arc<dyn IntakeAdapter>> = Vec::new();
     let mut tracker: Option<Arc<dyn Tracker>> = None;

@@ -82,6 +82,119 @@ mod tests {
         assert_eq!(rec.extra_run_budget, 40);
     }
 
+    fn test_item(id: &str) -> WorkItem {
+        WorkItem {
+            id: WorkId::new(id),
+            origin: Origin::Hermes {
+                message_id: format!("m-{id}"),
+            },
+            author: ActorId::new("owner"),
+            target_repo: RepoRef::new("me", "repo", "main", true),
+            goal: "goal".into(),
+            body: "body".into(),
+            data_class: DataClass::Public,
+            rigor: Some(Rigor::Standard),
+        }
+    }
+
+    #[tokio::test]
+    async fn inv_0060_run_counts_exclude_meter_and_cost_rows() {
+        let ledger = SqliteLedger::connect_in_memory().await.unwrap();
+        let wid = WorkId::new("wk-runs");
+        ledger.enqueue(test_item("wk-runs")).await.unwrap();
+        let run = |work: WorkId, outcome: &'static str| {
+            let ledger = ledger.clone();
+            async move {
+                ledger
+                    .record_run(
+                        &work,
+                        None,
+                        "build",
+                        "claude",
+                        Provider::Anthropic,
+                        1,
+                        outcome,
+                        10,
+                        10,
+                        1000,
+                    )
+                    .await
+                    .unwrap()
+            }
+        };
+        run(wid.clone(), "success").await;
+        run(wid.clone(), "task_failure").await;
+        run(wid.clone(), "cost").await;
+        run(wid.clone(), "tokens").await;
+        run(WorkId::new("meter"), "tokens").await;
+        run(WorkId::new("meter"), "success").await;
+
+        assert_eq!(ledger.runs_for_work_item(&wid).await.unwrap(), 2);
+        assert_eq!(ledger.runs_last_24h().await.unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn inv_0061_release_keeps_stage_and_delays_claim_and_requeue_resets() {
+        let ledger = SqliteLedger::connect_in_memory().await.unwrap();
+        let wid = WorkId::new("wk-release");
+        ledger.enqueue(test_item("wk-release")).await.unwrap();
+        ledger.set_stage(&wid, Stage::Building).await.unwrap();
+
+        let worker = WorkerId::new("w");
+        let lease = ledger
+            .claim(&worker, Duration::from_secs(60))
+            .await
+            .unwrap()
+            .expect("claimable");
+        ledger
+            .release(
+                lease,
+                Stage::Building,
+                Some(Utc::now() + ChronoDuration::minutes(10)),
+                "pipeline not implemented",
+            )
+            .await
+            .unwrap();
+
+        let rec = ledger.get_work_item(&wid).await.unwrap().unwrap();
+        assert_eq!(rec.stage, Stage::Building);
+        // The retry delay hides it from claims.
+        assert!(
+            ledger
+                .claim(&worker, Duration::from_secs(60))
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        // Requeue resets the stage and clears the delay.
+        assert!(ledger.requeue(&wid).await.unwrap());
+        assert!(!ledger.requeue(&WorkId::new("nope")).await.unwrap());
+        let rec = ledger.get_work_item(&wid).await.unwrap().unwrap();
+        assert_eq!(rec.stage, Stage::Queued);
+        let lease = ledger
+            .claim(&worker, Duration::from_secs(60))
+            .await
+            .unwrap()
+            .expect("claimable after requeue");
+        assert_eq!(lease.work_id, wid);
+    }
+
+    #[tokio::test]
+    async fn inv_0062_tracker_updates_use_their_own_idempotency_key() {
+        let ledger = SqliteLedger::connect_in_memory().await.unwrap();
+        assert!(!ledger.has_idempotency_key("w1:spec:1").await.unwrap());
+        ledger.mark_idempotency_key("w1:spec:1").await.unwrap();
+        assert!(ledger.has_idempotency_key("w1:spec:1").await.unwrap());
+        // A later update for the same work item is not suppressed by the first one.
+        assert!(!ledger.has_idempotency_key("w1:build:1").await.unwrap());
+
+        let a = crate::github::comment_marker("w1:spec:1");
+        let b = crate::github::comment_marker("w1:build:1");
+        assert_ne!(a, b);
+        assert!(a.starts_with("<!--") && a.ends_with("-->") && a.contains("w1:spec:1"));
+    }
+
     #[tokio::test]
     async fn inv_0031_usage_meter_downgrades_stale_reports_to_estimated() {
         let ledger = SqliteLedger::connect_in_memory().await.unwrap();

@@ -3,8 +3,7 @@ use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use factory_core::{
-    ActorId, Cost, DataClass, IdempotencyKey, Origin, RepoRef, Rigor, Stage, Update, WorkId,
-    WorkItem,
+    ActorId, Cost, DataClass, Origin, RepoRef, Rigor, Stage, Update, WorkId, WorkItem,
 };
 use factory_policy::{GitHubAppConfig, HostConfig, classify_intake_data_class};
 use factory_traits::{IntakeAdapter, Redactor, Tracker};
@@ -135,14 +134,17 @@ impl GitHubAppClient {
         Ok(Some(resp.json::<T>().await?))
     }
 
+    /// Posts `body` as an issue comment unless a comment carrying `key_raw`'s marker
+    /// already exists. Returns true if it posted. Checks every page of comments, so the
+    /// dedup still holds on long threads.
     pub async fn post_comment_idempotent(
         &self,
         repo: &RepoRef,
         issue_number: u64,
-        key: &IdempotencyKey,
+        key_raw: &str,
         body: &str,
-    ) -> Result<()> {
-        let marker = key.html_marker();
+    ) -> Result<bool> {
+        let marker = comment_marker(key_raw);
         let token = self.installation_token().await?;
         let comments_url = format!(
             "{}/repos/{}/{}/issues/{}/comments",
@@ -156,24 +158,36 @@ impl GitHubAppClient {
         struct GhComment {
             body: Option<String>,
         }
-        let existing: Vec<GhComment> = self
-            .http
-            .get(&comments_url)
-            .header(AUTHORIZATION, format!("Bearer {token}"))
-            .header(ACCEPT, "application/vnd.github+json")
-            .header(USER_AGENT, "software-factory/0.1")
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-
-        if existing
-            .iter()
-            .any(|c| c.body.as_deref().unwrap_or("").contains(&marker))
-        {
-            debug!(key = %key, "idempotent GitHub comment already exists; skipping");
-            return Ok(());
+        const PER_PAGE: usize = 100;
+        for page in 1.. {
+            let existing: Vec<GhComment> = self
+                .http
+                .get(&comments_url)
+                .query(&[
+                    ("per_page", PER_PAGE.to_string()),
+                    ("page", page.to_string()),
+                ])
+                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .header(ACCEPT, "application/vnd.github+json")
+                .header(USER_AGENT, "software-factory/0.1")
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await?;
+            if existing
+                .iter()
+                .any(|c| c.body.as_deref().unwrap_or("").contains(&marker))
+            {
+                debug!(
+                    key = key_raw,
+                    "idempotent GitHub comment already exists; skipping"
+                );
+                return Ok(false);
+            }
+            if existing.len() < PER_PAGE {
+                break;
+            }
         }
 
         let full_body = format!("{body}\n\n{marker}");
@@ -187,7 +201,7 @@ impl GitHubAppClient {
             .await?
             .error_for_status()?;
 
-        Ok(())
+        Ok(true)
     }
 
     pub async fn rerun_failed_workflow(&self, repo: &RepoRef, run_id: u64) -> Result<()> {
@@ -436,6 +450,12 @@ impl IntakeAdapter for GitHubIntakeAdapter {
     }
 }
 
+/// The hidden HTML marker that identifies a factory comment by its idempotency key.
+/// Same format as `IdempotencyKey::html_marker`.
+pub fn comment_marker(key_raw: &str) -> String {
+    format!("<!-- factory:key={key_raw} -->")
+}
+
 pub struct GitHubTracker {
     client: Arc<GitHubAppClient>,
     host_cfg: HostConfig,
@@ -488,15 +508,19 @@ impl Tracker for GitHubTracker {
         if !redacted.recheck_passed {
             bail!("PII redaction recheck failed; refusing to post to GitHub");
         }
-        let key = IdempotencyKey::new(id.clone(), None, "update", 0, 0);
+        // Each update carries its own key (work, task, stage, attempt, seq), so distinct
+        // updates all post and a repeated update posts once. The ledger remembers keys
+        // already posted, which skips the GitHub lookup on repeats.
+        let key = &update.idempotency_key;
+        if self.ledger.has_idempotency_key(key).await? {
+            debug!(key = %key, "tracker update already posted; skipping");
+            return Ok(());
+        }
         self.client
-            .post_comment_idempotent(
-                &rec.item.target_repo,
-                issue_number,
-                &key,
-                &redacted.redacted,
-            )
-            .await
+            .post_comment_idempotent(&rec.item.target_repo, issue_number, key, &redacted.redacted)
+            .await?;
+        self.ledger.mark_idempotency_key(key).await?;
+        Ok(())
     }
 
     async fn record_cost(&self, id: &WorkId, cost: Cost) -> Result<()> {

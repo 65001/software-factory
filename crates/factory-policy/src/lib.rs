@@ -236,6 +236,67 @@ mod tests {
     }
 
     #[test]
+    fn inv_0063_router_ignores_unregistered_local_roles() {
+        let host = HostConfig::from_toml(
+            r#"
+            [owners]
+            github = [1]
+            [[local.endpoints]]
+            name = "lms"
+            base_url = "http://localhost:1234/v1"
+            [local.trivial]
+            builder = { endpoint = "lms", model = "gemma" }
+            reviewer = { endpoint = "lms", model = "nemotron" }
+            min_context = 32768
+            "#,
+        )
+        .unwrap();
+        let mut router = CapacityRouter::from_configs(&host, &PolicyConfig::default());
+        let caps = vec![RunnerCaps {
+            runner_id: RunnerId::new("claude"),
+            provider: Provider::Anthropic,
+            profiles: vec![LanguageProfile::Rust],
+            is_local: false,
+            model_family: Some("claude".into()),
+            context_tokens: Some(200_000),
+            supports_images: true,
+            supports_resume: true,
+        }];
+        let usage = UsageSnapshot {
+            now: Utc::now(),
+            ..Default::default()
+        };
+        let req = RouteRequest {
+            role: RouteRole::Builder {
+                attempt: 1,
+                previous_builder: None,
+            },
+            profile: LanguageProfile::Rust,
+            complexity: Complexity::Trivial,
+            task_class: TaskClass::RustLib,
+            data_class: DataClass::Public,
+            allowed_runners: None,
+        };
+
+        // Configured but unregistered local roles block Trivial work...
+        assert!(matches!(
+            router.route(&req, &usage, &caps),
+            RouteResult::Block(_)
+        ));
+        // ...until they are disabled, after which Trivial falls through to frontier.
+        let dropped = router.disable_unavailable_local_roles(&caps);
+        assert_eq!(dropped.len(), 2);
+        assert!(router.local_trivial_builder.is_none());
+        assert!(router.local_trivial_reviewer.is_none());
+        match router.route(&req, &usage, &caps) {
+            RouteResult::Assigned(plan) => assert_eq!(plan.runner_id, RunnerId::new("claude")),
+            other => panic!("expected frontier fallback, got {other:?}"),
+        }
+        // Calling again is a no-op.
+        assert!(router.disable_unavailable_local_roles(&caps).is_empty());
+    }
+
+    #[test]
     fn inv_0014_dep_policy_enforces_range_features_and_age() {
         let deps = DepsConfig::from_toml(
             r#"

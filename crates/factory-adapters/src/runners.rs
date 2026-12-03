@@ -289,12 +289,7 @@ impl Runner for ClaudeCodeRunner {
                 wall_clock: job.route.wall_clock_limit,
                 ..Default::default()
             },
-            env: vec![
-                ("CARGO_INCREMENTAL".into(), "0".into()),
-                ("RUSTC_WRAPPER".into(), "sccache".into()),
-                ("SCCACHE_DIR".into(), "/sccache".into()),
-                ("SCCACHE_LOCAL_RW_MODE".into(), "READ_ONLY".into()),
-            ],
+            env: build_env(self.sccache_volume.is_some(), vec![]),
             workdir: Some("/workspace".into()),
             user: SandboxPolicy::default_user(),
             read_only_rootfs: true,
@@ -489,12 +484,7 @@ impl Runner for CodexRunner {
                 wall_clock: job.route.wall_clock_limit,
                 ..Default::default()
             },
-            env: vec![
-                ("CARGO_INCREMENTAL".into(), "0".into()),
-                ("RUSTC_WRAPPER".into(), "sccache".into()),
-                ("SCCACHE_DIR".into(), "/sccache".into()),
-                ("SCCACHE_LOCAL_RW_MODE".into(), "READ_ONLY".into()),
-            ],
+            env: build_env(self.sccache_volume.is_some(), vec![]),
             workdir: Some("/workspace".into()),
             user: SandboxPolicy::default_user(),
             read_only_rootfs: true,
@@ -789,16 +779,15 @@ impl Runner for CopilotRunner {
                 wall_clock: job.route.wall_clock_limit,
                 ..Default::default()
             },
-            env: vec![
-                ("CARGO_INCREMENTAL".into(), "0".into()),
-                ("RUSTC_WRAPPER".into(), "sccache".into()),
-                ("SCCACHE_DIR".into(), "/sccache".into()),
-                ("SCCACHE_LOCAL_RW_MODE".into(), "READ_ONLY".into()),
-                ("COPILOT_HOME".into(), "/home/factory/.copilot".into()),
-                // The rootfs is read-only; the default cache is ~/.cache/copilot.
-                ("COPILOT_CACHE_HOME".into(), "/tmp/copilot-cache".into()),
-                ("COPILOT_AUTO_UPDATE".into(), "false".into()),
-            ],
+            env: build_env(
+                self.sccache_volume.is_some(),
+                vec![
+                    ("COPILOT_HOME".into(), "/home/factory/.copilot".into()),
+                    // The rootfs is read-only; the default cache is ~/.cache/copilot.
+                    ("COPILOT_CACHE_HOME".into(), "/tmp/copilot-cache".into()),
+                    ("COPILOT_AUTO_UPDATE".into(), "false".into()),
+                ],
+            ),
             workdir: Some("/workspace".into()),
             user: SandboxPolicy::default_user(),
             read_only_rootfs: true,
@@ -866,4 +855,18 @@ impl Runner for CopilotRunner {
             head_sha: None,
         })
     }
+}
+/// Build env shared by agent containers. The sccache wrapper is only set when a
+/// sccache volume is mounted; without one every rustc call would fail.
+fn build_env(with_sccache: bool, extra: Vec<(String, String)>) -> Vec<(String, String)> {
+    let mut env = vec![("CARGO_INCREMENTAL".to_string(), "0".to_string())];
+    if with_sccache {
+        env.extend([
+            ("RUSTC_WRAPPER".to_string(), "sccache".to_string()),
+            ("SCCACHE_DIR".to_string(), "/sccache".to_string()),
+            ("SCCACHE_LOCAL_RW_MODE".to_string(), "READ_ONLY".to_string()),
+        ]);
+    }
+    env.extend(extra);
+    env
 }

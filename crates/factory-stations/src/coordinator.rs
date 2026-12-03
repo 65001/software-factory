@@ -234,31 +234,24 @@ impl Coordinator {
 
         match route_res {
             RouteResult::Assigned(plan) => {
-                let next_stage = match rec.stage {
-                    Stage::Queued => Stage::Spec,
-                    Stage::Spec => Stage::Decompose,
-                    Stage::Decompose => Stage::Building,
-                    Stage::Building => Stage::Verifying,
-                    Stage::Verifying => Stage::InReview,
-                    Stage::InReview => Stage::Ready,
-                    other => other,
-                };
+                // Stations don't execute agents yet. Advancing the stage here would report
+                // progress that never happened, so keep the stage and look again later.
+                let retry_after = Utc::now() + chrono::Duration::minutes(10);
                 self.ledger
-                    .complete(
+                    .release(
                         lease,
-                        Outcome {
-                            stage: next_stage,
-                            summary: format!("routed to {} ({})", plan.runner_id, plan.reason),
-                        },
+                        rec.stage,
+                        Some(retry_after),
+                        &format!(
+                            "routed to {} ({}); pipeline not implemented",
+                            plan.runner_id, plan.reason
+                        ),
                     )
                     .await?;
-                if let Some(ref tracker) = self.tracker {
-                    let _ = tracker.set_stage(&rec.item.id, next_stage).await;
-                }
                 self.emit_event(
                     rec.item.id,
-                    next_stage,
-                    format!("assigned to {}", plan.runner_id),
+                    rec.stage,
+                    format!("routed to {}; pipeline not implemented", plan.runner_id),
                 );
             }
             RouteResult::Defer { reason, .. } => {

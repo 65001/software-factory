@@ -205,6 +205,18 @@ mod tests {
                 .is_independent_from(&caps(Provider::Local, Some("llama")))
         );
         assert!(caps(Provider::Local, None).is_independent_from(&claude));
+        // Antigravity (Google) also serves Claude and GPT models: family decides there too.
+        let agy_gemini = caps(Provider::Google, Some("gemini"));
+        let agy_claude = caps(Provider::Google, Some("claude"));
+        let agy_unknown = caps(Provider::Google, None);
+        assert!(Provider::Google.is_multi_vendor());
+        assert!(!Provider::Anthropic.is_multi_vendor());
+        assert!(agy_gemini.is_independent_from(&claude));
+        assert!(claude.is_independent_from(&agy_gemini));
+        assert!(!agy_claude.is_independent_from(&claude));
+        assert!(!claude.is_independent_from(&agy_claude));
+        assert!(!agy_unknown.is_independent_from(&claude));
+        assert!(!agy_gemini.is_independent_from(&caps(Provider::GitHub, Some("gemini"))));
         assert_eq!(
             serde_json::to_string(&Provider::GitHub).unwrap(),
             "\"github\""

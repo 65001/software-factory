@@ -16,6 +16,11 @@ use std::str::FromStr;
 use std::sync::Mutex;
 use std::time::Duration;
 
+/// Filters `runs` to agent invocations: excludes usage-meter token rows (written
+/// under `work_id = 'meter'`) and tracker cost rows, which would otherwise inflate
+/// the circuit breakers' run counts.
+const AGENT_RUNS_ONLY: &str = "work_id <> 'meter' AND outcome NOT IN ('tokens', 'cost')";
+
 #[derive(Debug, Clone)]
 pub struct WorkItemRecord {
     pub item: WorkItem,
@@ -190,19 +195,23 @@ impl SqliteLedger {
 
     pub async fn runs_last_24h(&self) -> Result<u32> {
         let since = (Utc::now() - ChronoDuration::hours(24)).to_rfc3339();
-        let row = sqlx::query("SELECT COUNT(*) as cnt FROM runs WHERE created_at >= ?")
-            .bind(&since)
-            .fetch_one(&self.pool)
-            .await?;
+        let row = sqlx::query(&format!(
+            "SELECT COUNT(*) as cnt FROM runs WHERE created_at >= ? AND {AGENT_RUNS_ONLY}"
+        ))
+        .bind(&since)
+        .fetch_one(&self.pool)
+        .await?;
         let cnt: i64 = row.try_get("cnt")?;
         Ok(cnt.max(0) as u32)
     }
 
     pub async fn runs_for_work_item(&self, work_id: &WorkId) -> Result<u32> {
-        let row = sqlx::query("SELECT COUNT(*) as cnt FROM runs WHERE work_id = ?")
-            .bind(work_id.as_str())
-            .fetch_one(&self.pool)
-            .await?;
+        let row = sqlx::query(&format!(
+            "SELECT COUNT(*) as cnt FROM runs WHERE work_id = ? AND {AGENT_RUNS_ONLY}"
+        ))
+        .bind(work_id.as_str())
+        .fetch_one(&self.pool)
+        .await?;
         let cnt: i64 = row.try_get("cnt")?;
         Ok(cnt.max(0) as u32)
     }
@@ -406,6 +415,76 @@ impl SqliteLedger {
         Ok(())
     }
 
+    /// True when `key` was already marked (the action it guards has been done).
+    pub async fn has_idempotency_key(&self, key: &str) -> Result<bool> {
+        let row = sqlx::query("SELECT 1 FROM idempotency_keys WHERE key = ?")
+            .bind(key)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row.is_some())
+    }
+
+    /// Releases a lease without advancing the item: keeps or sets `stage` and, when
+    /// given, delays the next claim until `retry_after`. Used for infra retries and
+    /// for steps that must wait, where `WorkQueue::fail` (which resets to `queued`)
+    /// would lose pipeline position.
+    pub async fn release(
+        &self,
+        lease: Lease,
+        stage: Stage,
+        retry_after: Option<DateTime<Utc>>,
+        summary: &str,
+    ) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(
+            "UPDATE work_items
+             SET stage = ?, priority = ?, claimed_by = NULL, lease_expires_at = NULL,
+                 retry_after = ?, updated_at = ?
+             WHERE id = ?",
+        )
+        .bind(stage.as_label())
+        .bind(stage.scheduling_priority() as i64)
+        .bind(retry_after.map(|t| t.to_rfc3339()))
+        .bind(&now)
+        .bind(lease.work_id.as_str())
+        .execute(&self.pool)
+        .await?;
+        tracing::debug!(work_id = %lease.work_id, stage = stage.as_label(), summary, "released lease");
+        Ok(())
+    }
+
+    /// Operator reset: puts a work item back to `queued` with no lease or retry delay
+    /// and resolves its open inbox items. Returns false if the item doesn't exist.
+    pub async fn requeue(&self, work_id: &WorkId) -> Result<bool> {
+        let now = Utc::now().to_rfc3339();
+        let stage = Stage::Queued;
+        let res = sqlx::query(
+            "UPDATE work_items
+             SET stage = ?, priority = ?, claimed_by = NULL, lease_expires_at = NULL,
+                 retry_after = NULL, updated_at = ?
+             WHERE id = ?",
+        )
+        .bind(stage.as_label())
+        .bind(stage.scheduling_priority() as i64)
+        .bind(&now)
+        .bind(work_id.as_str())
+        .execute(&self.pool)
+        .await?;
+        if res.rows_affected() == 0 {
+            return Ok(false);
+        }
+        sqlx::query(
+            "UPDATE inbox_items SET resolved = 1, resolution_json = ?, resolved_at = ?
+             WHERE work_id = ? AND resolved = 0",
+        )
+        .bind(r#"{"action":"requeue"}"#)
+        .bind(&now)
+        .bind(work_id.as_str())
+        .execute(&self.pool)
+        .await?;
+        Ok(true)
+    }
+
     pub async fn mark_idempotency_key(&self, key: &str) -> Result<bool> {
         let now = Utc::now().to_rfc3339();
         let res =
@@ -586,7 +665,8 @@ impl WorkQueue for SqliteLedger {
         let now = Utc::now().to_rfc3339();
         sqlx::query(
             "UPDATE work_items
-             SET stage = ?, priority = ?, claimed_by = NULL, lease_expires_at = NULL, updated_at = ?
+             SET stage = ?, priority = ?, claimed_by = NULL, lease_expires_at = NULL,
+                 retry_after = NULL, updated_at = ?
              WHERE id = ?",
         )
         .bind(outcome.stage.as_label())

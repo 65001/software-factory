@@ -64,6 +64,12 @@ impl BollardSandbox {
         m
     }
 
+    /// True if `image` is present locally. The factory never pulls agent images; they
+    /// are built from `docker/`, so a missing image means that runner isn't set up.
+    pub async fn image_exists(&self, image: &str) -> bool {
+        self.docker.inspect_image(image).await.is_ok()
+    }
+
     /// Creates or ensures a persistent volume (never reaped by the startup reaper).
     pub async fn ensure_persistent_volume(&self, name: &str) -> Result<()> {
         let opts = CreateVolumeOptions {

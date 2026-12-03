@@ -68,6 +68,29 @@ impl CapacityRouter {
         }
     }
 
+    /// Drops configured local roles whose runner isn't registered (no local harness
+    /// yet, or the endpoint is down at startup). Trivial tasks then fall through to
+    /// frontier runners instead of blocking; PiiData still blocks, because it may only
+    /// run on `[local.pii]` models. Returns the dropped runner IDs.
+    pub fn disable_unavailable_local_roles(&mut self, caps: &[RunnerCaps]) -> Vec<RunnerId> {
+        let mut dropped = Vec::new();
+        for slot in [
+            &mut self.local_trivial_builder,
+            &mut self.local_trivial_reviewer,
+            &mut self.local_pii_planner,
+            &mut self.local_pii_builder,
+            &mut self.local_pii_reviewer,
+        ] {
+            if let Some((id, _)) = slot.as_ref() {
+                if !caps.iter().any(|c| &c.runner_id == id) {
+                    dropped.push(id.clone());
+                    *slot = None;
+                }
+            }
+        }
+        dropped
+    }
+
     fn compute_limit(
         &self,
         runner: &RunnerId,
